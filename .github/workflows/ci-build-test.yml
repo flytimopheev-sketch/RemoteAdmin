@@ -1,0 +1,41 @@
+name: CI build test
+
+# Ручная проверка полного сборочного пайплайна (build.sh: binary + RPM + DEB +
+# AppImage + source) без создания релиза. Запускается со вкладки Actions.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libvte-2.91-dev \
+            rpm squashfs-tools dpkg-dev file
+
+      - name: Build packages
+        run: |
+          bash scripts/build.sh
+          echo "--- dist/ ---"
+          ls -la dist/
+
+      - name: Sanity check artifacts
+        run: |
+          test -f dist/remoteadmin-*.x86_64.rpm || (echo "RPM нет" && exit 1)
+          test -f dist/remoteadmin_*_amd64.deb || (echo "DEB нет" && exit 1)
+          test -f dist/RemoteAdmin-*-x86_64.AppImage || (echo "AppImage нет" && exit 1)
+          test -f dist/remoteadmin-*-source.tar.gz || (echo "source нет" && exit 1)
+          file dist/*
+          echo "ВСЕ 4 ПАКЕТА СОБРАНЫ В CI"

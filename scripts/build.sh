@@ -48,7 +48,7 @@ mkdir -p "$BUILDDIR"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 TARBALL="$PKGNAME-$VERSION.tar.gz"
 tar --exclude='remoteadmin/.git' --exclude='remoteadmin/remoteadmin' --exclude='remoteadmin/icon.png' \
     --exclude='remoteadmin/.build' --exclude='remoteadmin/dist' --exclude='remoteadmin/dist14' \
-    --transform "s|^remoteadmin[^/]*|remoteadmin-${VERSION}|" \
+    --transform "s|^[^/]*|remoteadmin-${VERSION}|" \
   -czf "$BUILDDIR/SOURCES/$TARBALL" -C .. "$(basename $PWD)"
 RPMB=rpmbuild
 RPMOPTS=""
@@ -61,9 +61,10 @@ if [ -d "$HOME/rpmroot/usr/lib/rpm" ]; then
 else
   RPLD=""
 fi
+mkdir -p "$BUILDDIR/rpmdb"
 eval "$RPLD $RPMB -ba --define \"_topdir $BUILDDIR\" --define \"_dbpath $BUILDDIR/rpmdb\" $RPMOPTS \
   --define \"pkgname $PKGNAME\" --define \"version $VERSION\" --define \"release $RELEASE\" \
-  packaging/rpm/remoteadmin.spec" 2>&1 | tail -3
+  packaging/rpm/remoteadmin.spec"
 RPM=$(ls "$BUILDDIR"/RPMS/x86_64/${PKGNAME}-${VERSION}-*.x86_64.rpm | head -1)
 cp "$RPM" "$OUT/"
 echo "RPM: $RPM"
