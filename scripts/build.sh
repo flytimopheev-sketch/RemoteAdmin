@@ -46,10 +46,17 @@ echo "== 3. RPM =="
 rm -rf "$BUILDDIR"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 mkdir -p "$BUILDDIR"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 TARBALL="$PKGNAME-$VERSION.tar.gz"
-tar --exclude='remoteadmin/.git' --exclude='remoteadmin/remoteadmin' --exclude='remoteadmin/icon.png' \
-    --exclude='remoteadmin/.build' --exclude='remoteadmin/dist' --exclude='remoteadmin/dist14' \
+BASE="$(basename $PWD)"
+# Тарбол пишем во временный файл ВНЕ каталога репозитория: иначе tar может
+# прочитать сам себя (BUILDDIR по умолчанию $PWD/.build внутри репо).
+# Excludes строятся от фактического имени каталога (локально remoteadmin, в CI RemoteAdmin).
+TMPBALL=$(mktemp "${TMPDIR:-/tmp}/${PKGNAME}-src.XXXXXX.tar.gz")
+tar --exclude="$BASE/.git" --exclude="$BASE/remoteadmin" --exclude="$BASE/icon.png" \
+    --exclude="$BASE/.build" --exclude="$BASE/dist" --exclude="$BASE/dist[0-9]*" \
+    --exclude="$BASE/manual_src" --exclude="$BASE/node_modules" \
     --transform "s|^[^/]*|remoteadmin-${VERSION}|" \
-  -czf "$BUILDDIR/SOURCES/$TARBALL" -C .. "$(basename $PWD)"
+  -czf "$TMPBALL" -C .. "$BASE"
+mv "$TMPBALL" "$BUILDDIR/SOURCES/$TARBALL"
 RPMB=rpmbuild
 RPMOPTS=""
 # NB: RPM 4.20 игнорирует --define _rpmconfigdir — работает только переменная
@@ -213,7 +220,12 @@ else
 fi
 
 echo "== 6. Source tarball =="
-tar --exclude='remoteadmin/.git' --exclude='remoteadmin/remoteadmin' --exclude='remoteadmin/icon.png' --exclude='remoteadmin/dist' --exclude='remoteadmin/.build' --transform "s|^remoteadmin[^/]*|remoteadmin-${VERSION}|" -czf "$OUT/${PKGNAME}-${VERSION}-source.tar.gz" -C .. "$(basename $PWD)"
+TMPBALL=$(mktemp "${TMPDIR:-/tmp}/${PKGNAME}-src.XXXXXX.tar.gz")
+tar --exclude="$BASE/.git" --exclude="$BASE/remoteadmin" --exclude="$BASE/icon.png" \
+    --exclude="$BASE/.build" --exclude="$BASE/dist" --exclude="$BASE/dist[0-9]*" \
+    --exclude="$BASE/manual_src" --exclude="$BASE/node_modules" \
+    --transform "s|^[^/]*|remoteadmin-${VERSION}|" -czf "$TMPBALL" -C .. "$BASE"
+mv "$TMPBALL" "$OUT/${PKGNAME}-${VERSION}-source.tar.gz"
 echo "SRC: $OUT/${PKGNAME}-${VERSION}-source.tar.gz"
 
 echo "== DONE =="
