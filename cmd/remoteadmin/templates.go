@@ -124,6 +124,81 @@ func seedPresetTemplates() {
                         logf("ok", "📚 Добавлены новые шаблоны (%d шт.): Диагностика сети, Нагрузка и процессы, Проверка сервисов, Последние входы", added)
                 }
         }
+
+        // третья волна пресетов (v1.15.0, просьба: «добавить шаблоны — кто какие
+        // документы открывал сегодня, что у хостов открыто, какие приложения и прочее»)
+        if !store.State.PresetsSeededV3 {
+                v3 := []Template{
+                        {
+                                Name:        "Документы, открытые за сегодня",
+                                Description: "PDF/Office/OpenDocument-файлы, изменённые за последние 24 часа",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "find /home /root -maxdepth 5 -type f \\( -name '*.doc*' -o -name '*.xls*' -o -name '*.ppt*' -o -name '*.pdf' -o -name '*.odt' -o -name '*.ods' -o -name '*.txt' \\) -mmin -1440 -printf '%TY-%Tm-%Td %TH:%TM  %u  %p\\n' 2>/dev/null | sort -r | head -40"},
+                                },
+                        },
+                        {
+                                Name:        "Открытые порты и соединения",
+                                Description: "Слушающие порты и активные сетевые соединения (ss -tulpn)",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "echo '=== Слушающие порты:'; ss -tulpn 2>/dev/null | head -25; echo; echo '=== Активные соединения:'; ss -tn state established 2>/dev/null | head -25"},
+                                },
+                        },
+                        {
+                                Name:        "Запущенные приложения",
+                                Description: "Топ процессов по CPU и памяти — что сейчас работает на хосте",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "echo '=== Топ по CPU:'; ps -eo user,pid,pcpu,pmem,comm --sort=-pcpu | head -15; echo; echo '=== Топ по памяти:'; ps -eo user,pid,pcpu,pmem,comm --sort=-pmem | head -12"},
+                                },
+                        },
+                        {
+                                Name:        "Работающие службы",
+                                Description: "Список активных systemd-служб",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "systemctl list-units --type=service --state=running --no-pager --no-legend | awk '{print $1, $4}' | head -40"},
+                                },
+                        },
+                        {
+                                Name:        "Место на дисках",
+                                Description: "Заполненность ФС и самые «тяжёлые» каталоги (/var, /home)",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "df -h -x tmpfs -x devtmpfs; echo; du -sh /var /home /tmp 2>/dev/null; echo; du -sh /var/log /var/cache 2>/dev/null"},
+                                },
+                        },
+                        {
+                                Name:        "Крупные файлы (100МБ+)",
+                                Description: "Файлы размером больше 100 МБ — кандидаты на чистку",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "find / -xdev -type f -size +100M -exec ls -lh {} \\; 2>/dev/null | awk '{print $5, $9}' | sort -rh | head -20"},
+                                },
+                        },
+                        {
+                                Name:        "Обновления безопасности",
+                                Description: "Список доступных security-обновлений (dnf), без установки (root)",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "dnf -q --security check-update 2>&1 | head -30; c=$?; if [ \"$c\" = \"0\" ]; then echo '✓ Обновлений безопасности нет'; elif [ \"$c\" = \"100\" ]; then echo '⬆ Есть обновления безопасности (список выше)'; fi", Root: true},
+                                },
+                        },
+                        {
+                                Name:        "Активные SSH-сессии",
+                                Description: "Кто подключён по SSH сейчас и последние подключения sshd",
+                                Tasks: []PlaybookTask{
+                                        {Type: "command", Source: "echo '=== Сессии:'; who; echo; echo '=== SSH-соединения:'; ss -tn 2>/dev/null | grep ':22 ' | head -15; echo; echo '=== Последние входы:'; last -a -n 8 2>/dev/null | head -10"},
+                                },
+                        },
+                }
+                added := 0
+                for _, t := range v3 {
+                        if store.TemplateByName(t.Name) == nil {
+                                store.State.Templates = append(store.State.Templates, t)
+                                added++
+                        }
+                }
+                store.State.PresetsSeededV3 = true
+                if added > 0 {
+                        _ = store.Save()
+                        logf("ok", "📚 Добавлены новые шаблоны (%d шт.): Документы за сегодня, Открытые порты, Запущенные приложения, Работающие службы, Место на дисках, Крупные файлы, Обновления безопасности, Активные SSH-сессии", added)
+                }
+        }
 }
 
 func newTemplatesUI() *TemplatesUI {

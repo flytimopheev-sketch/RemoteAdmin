@@ -1,0 +1,131 @@
+name: Release
+
+# Сборка и публикация релиза: при пуше в main применяются накопленные
+# патчи обновления (.github/update/*.b64 = xz+base64 от git diff),
+# затем проверяется версия cmd/remoteadmin/version.go; если релиза с
+# таким тегом ещё нет — собираются все пакеты (RPM/deb/AppImage/source
+# + PDF-руководство) и создаётся GitHub Release.
+# Старые релизы никогда не удаляются.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply update patches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          CHANGED=0
+          for p in .github/update/*.b64; do
+            echo "Применяю патч: $p"
+            base64 -d "$p" | xz -d | git apply -
+            CHANGED=1
+            git rm -q "$p"
+          done
+          if [ "$CHANGED" = "1" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -u
+            git commit -q -m "CI: применены накопленные патчи обновления кода"
+            git push -q "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:main
+            echo "Патчи применены и закоммичены в main"
+          fi
+
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -oP 'AppVersion = "\K[0-9.]+' cmd/remoteadmin/version.go)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Версия: $V"
+
+      - name: Skip if release exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" >/dev/null 2>&1; then
+            echo "Релиз v${{ steps.ver.outputs.version }} уже существует — пропускаем"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@v5
+        if: steps.check.outputs.skip == 'false'
+        with:
+          go-version-file: go.mod
+
+      - name: Install build dependencies
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libvte-2.91-dev \
+            rpm squashfs-tools dpkg-dev file curl
+
+      - name: Build packages (RPM / DEB / AppImage / source)
+        if: steps.check.outputs.skip == 'false'
+        run: bash scripts/build.sh
+
+      - name: Build PDF manual
+        if: steps.check.outputs.skip == 'false'
+        env:
+          RA_VER: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p manual_src/images
+          cp docs/manual.html manual_src/manual.html
+          cp docs/screenshots/*.png manual_src/images/
+          cat > manual_src/render.js <<'EOF'
+          const { chromium } = require('playwright');
+          const path = require('path');
+          (async () => {
+            const browser = await chromium.launch({ args: ['--no-sandbox', '--force-color-profile=srgb'] });
+            const page = await browser.newPage({ viewport: { width: 720, height: 1020 } });
+            await page.goto('file://' + path.resolve('manual_src/manual.html'), { waitUntil: 'load', timeout: 60000 });
+            await page.waitForTimeout(2500);
+            await page.pdf({
+              path: 'dist/RemoteAdmin-Manual-' + process.env.RA_VER + '-ru.pdf',
+              printBackground: true,
+              preferCSSPageSize: true,
+            });
+            await browser.close();
+            console.log('PDF OK');
+          })().catch(e => { console.error('ERR', e.message); process.exit(1); });
+          EOF
+          cd manual_src
+          npm init -y >/dev/null 2>&1
+          npm i playwright >/dev/null 2>&1
+          npx playwright install --with-deps chromium >/dev/null 2>&1
+          node render.js
+          ls -la ../dist/
+
+      - name: Create release
+        if: steps.check.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RA_VER: ${{ steps.ver.outputs.version }}
+        run: |
+          if gh release view "v${RA_VER}" >/dev/null 2>&1; then
+            echo "Релиз v${RA_VER} уже создан другим запуском — выходим"
+            exit 0
+          fi
+          ls -la dist/
+          gh release create "v${RA_VER}" dist/* \
+            --title "RemoteAdmin ${RA_VER}" \
+            --notes-file scripts/release-notes.md \
+            --latest
+          echo "Релиз v${RA_VER} создан"

@@ -183,6 +183,14 @@ func showSettingsDialog() {
         sslC.SetActive(s.EmailSSL)
         grid4.attach(sslC, 1, row4, 1, 1)
         row4++
+        // v1.15.0: корпоративные SMTP (например smtp.vkm.vtg.gazprom.ru) отдают
+        // сертификат, подписанный внутренним УЦ — проверка Go падает с
+        // «x509: certificate signed by unknown authority» и письмо не уходит.
+        noVerifyC, _ := gtk.CheckButtonNewWithLabel("Не проверять TLS-сертификат сервера (корпоративные УЦ, самоподписанные)")
+        noVerifyC.SetActive(s.EmailNoVerify)
+        noVerifyC.SetTooltipText("Шифрование остаётся. Отключается только проверка цепочки сертификатов —\nнужно для внутренних почтовых серверов с собственным УЦ (ошибка x509: unknown authority).")
+        grid4.attach(noVerifyC, 1, row4, 1, 1)
+        row4++
         eUser := entryNew("user@example.ru")
         eUser.SetText(s.EmailUser)
         grid4.attach(labelNew("Логин SMTP:"), 0, row4, 1, 1)
@@ -224,15 +232,20 @@ func showSettingsDialog() {
                 from := entText(eFrom)
                 to := entText(eTo)
                 useSSL := sslC.GetActive()
+                noVerify := noVerifyC.GetActive()
                 btnTestMail.SetSensitive(false)
                 testStatus.SetText("Отправка тестового письма…")
                 go func() {
-                        err := testEmailNow(addr, user, pass, from, to, useSSL)
+                        err := testEmailNow(addr, user, pass, from, to, useSSL, noVerify)
                         glibIdle(func() {
                                 btnTestMail.SetSensitive(true)
                                 if err != nil {
                                         testStatus.SetText("Ошибка: " + err.Error())
-                                        errDialog(app.window, "E-mail: "+err.Error()+"\n\nПодсказка: порт 465 — TLS сразу (Mail.ru, Yandex), 587 — STARTTLS.\nДля Mail.ru/Yandex используйте «пароль приложения», а не пароль почты.")
+                                        hint := "Подсказка: порт 465 — TLS сразу (Mail.ru, Yandex), 587 — STARTTLS.\nДля Mail.ru/Yandex используйте «пароль приложения», а не пароль почты."
+                                        if strings.Contains(err.Error(), "x509") || strings.Contains(err.Error(), "unknown authority") || strings.Contains(err.Error(), "сертификат") {
+                                                hint = "Сертификат сервера подписан внутренним/самоподписанным УЦ.\nВключите галку «Не проверять TLS-сертификат сервера» и повторите."
+                                        }
+                                        errDialog(app.window, "E-mail: "+err.Error()+"\n\n"+hint)
                                 } else {
                                         testStatus.SetText("Отправлено на " + to)
                                         infoDialog(app.window, "Тестовое письмо отправлено на "+to+"\nЕсли письма нет — проверьте папку «Спам» и адрес «От кого».")
@@ -334,6 +347,7 @@ func showSettingsDialog() {
                 s.NotifyFailOnly = failOnlyC.GetActive()
                 s.EmailSMTP = strings.TrimSpace(entText(eSMTP))
                 s.EmailSSL = sslC.GetActive()
+                s.EmailNoVerify = noVerifyC.GetActive()
                 s.EmailUser = strings.TrimSpace(entText(eUser))
                 s.EmailFrom = strings.TrimSpace(entText(eFrom))
                 s.EmailTo = strings.TrimSpace(entText(eTo))

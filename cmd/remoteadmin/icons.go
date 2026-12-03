@@ -306,6 +306,18 @@ var iconPainters = map[string]func(b *icoBuf){
                 b.circleFill(8.4, 12, 2.5)
                 b.circleFill(17.0, 17, 2.5)
         },
+        // v1.15.0: настройки — классическая ШЕСТЕРЁНКА (линейная): жалоба —
+        // «иконки настройки… мультяшные, нарисовать по серьёзному».
+        // Кольцо + 8 зубьев + ось, как в Lucide settings / Fluent.
+        "gear": func(b *icoBuf) {
+                b.circleStroke(12, 12, 5.4, icoSW)
+                b.circleStroke(12, 12, 1.9, icoSW)
+                for i := 0; i < 8; i++ {
+                        a := float64(i) * math.Pi / 4
+                        b.cov(12+7.0*math.Cos(a), 12+7.0*math.Sin(a),
+                                12+9.8*math.Cos(a), 12+9.8*math.Sin(a), 1.35)
+                }
+        },
         // moon: dark theme active — контурный полумесяц
         "moon": func(b *icoBuf) {
                 b.circleStroke(11.6, 12.4, 7.9, icoSW)

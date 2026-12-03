@@ -405,6 +405,13 @@ func showAboutDialog() {
         head.PackStart(logo, false, false, 0)
         head.PackStart(t1, false, false, 0)
         head.PackStart(desc, false, false, 0)
+        // v1.15.0: почта разработчика (просьба «в О программе укажи почту мою»)
+        mailBtn, _ := gtk.LinkButtonNewWithLabel("mailto:flytimopheev@gmail.com", "flytimopheev@gmail.com")
+        mailBtn.SetHAlign(gtk.ALIGN_CENTER)
+        msc, _ := mailBtn.GetStyleContext()
+        msc.RemoveClass("text-button")
+        msc.AddClass("ramail")
+        head.PackStart(mailBtn, false, false, 0)
         box.PackStart(head, false, false, 8)
 
         sep, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)

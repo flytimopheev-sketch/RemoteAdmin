@@ -349,6 +349,7 @@ type Settings struct {
         NotifyFailOnly  bool    `json:"notify_fail_only,omitempty"`
         EmailSMTP       string  `json:"email_smtp,omitempty"` // host:port
         EmailSSL        bool    `json:"email_ssl,omitempty"`  // TLS сразу (порт 465)
+        EmailNoVerify   bool    `json:"email_tls_no_verify,omitempty"` // не проверять TLS-сертификат сервера (корпоративные/самоподписанные CA)
         EmailUser       string  `json:"email_user,omitempty"`
         EmailPass       string  `json:"email_pass,omitempty"`
         EmailFrom       string  `json:"email_from,omitempty"`
@@ -379,6 +380,7 @@ type State struct {
         Templates       []Template        `json:"templates"`
         PresetsSeeded   bool              `json:"presets_seeded,omitempty"`    // пресетные шаблоны уже добавлены
         PresetsSeededV2 bool              `json:"presets_seeded_v2,omitempty"` // вторая волна пресетов (v1.7.0)
+        PresetsSeededV3 bool              `json:"presets_seeded_v3,omitempty"` // третья волна пресетов (v1.15.0)
         Chains          []Chain           `json:"chains"`
         Schedules       []Schedule        `json:"schedules,omitempty"` // планировщик задач
         Reports         []ReportEntry     `json:"reports"`
@@ -391,6 +393,7 @@ type State struct {
         UseRoot         bool              `json:"use_root"`
         LastOutput      map[string]string `json:"last_output,omitempty"`
         Session         SessionState      `json:"session,omitempty"` // геометрия окна и выбор при последнем выходе
+        QuickCmdHist    []string          `json:"quick_cmd_hist,omitempty"` // история быстрых команд (v1.15.0: видно в панели и сохраняется)
 
         // --- плейбук: цели, переменные, политика ошибок (v1.7.0) ---
         PlaybookHosts           []string                     `json:"playbook_hosts,omitempty"`             // выбранные хосты прямо в плейбуке

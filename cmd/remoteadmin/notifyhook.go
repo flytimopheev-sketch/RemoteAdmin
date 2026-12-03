@@ -124,7 +124,9 @@ func hookEventText(ev HookEvent) string {
 //  - порт 465 → TLS-с-первой-команды (автоопределение по порту);
 //  - галка «TLS сразу» в настройках — принудительный implicit TLS;
 //  - STARTTLS, если сервер его предлагает (порт 587/25);
-//  - AUTH PLAIN или LOGIN (почта Mail.ru/Yandex/Ред АДМ требует LOGIN).
+//  - AUTH PLAIN или LOGIN (почта Mail.ru/Yandex/Ред АДМ требует LOGIN);
+//  - v1.15.0: галка «Не проверять TLS-сертификат» — корпоративные
+//    и самоподписанные сертификаты (x509: unknown authority).
 func sendEventEmail(ev HookEvent) error {
         s := store.State.Settings
         if s.EmailSMTP == "" || s.EmailTo == "" {
@@ -132,7 +134,7 @@ func sendEventEmail(ev HookEvent) error {
         }
         subject := fmt.Sprintf("[RemoteAdmin] %s — %s (OK %d / ошибок %d)", ev.Task, ev.Status, ev.OK, ev.Failed)
         body := hookEventText(ev)
-        err := smtpSend(s.EmailSMTP, s.EmailUser, store.EmailPass(), s.EmailFrom, s.EmailTo, subject, body, s.EmailSSL)
+        err := smtpSend(s.EmailSMTP, s.EmailUser, store.EmailPass(), s.EmailFrom, s.EmailTo, subject, body, s.EmailSSL, s.EmailNoVerify)
         if err != nil {
                 logf("warn", "✉ E-mail: %v", err)
         } else {
@@ -183,7 +185,7 @@ func splitRecipients(to string) []string {
         return out
 }
 
-func smtpSend(addr, user, pass, from, to, subject, body string, ssl bool) error {
+func smtpSend(addr, user, pass, from, to, subject, body string, ssl, noVerify bool) error {
         if from == "" {
                 from = user
         }
@@ -213,13 +215,26 @@ func smtpSend(addr, user, pass, from, to, subject, body string, ssl bool) error 
         // текстом и сервер обрывал его (EOF) — письмо не уходило.
         implicitTLS := ssl || port == 465 || port == 4465
 
+        // v1.15.0 (жалоба: «tls: failed to verify certificate: x509: certificate
+        // signed by unknown authority» на корпоративном smtp): у внутренних
+        // серверов сертификат подписан внутренним УЦ, которого нет в системном
+        // хранилище. Галка «Не проверять TLS-сертификат» разрешает такие
+        // подключения — шифрование остаётся, проверяется только имя хоста.
+        tlsc := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+        if noVerify {
+                tlsc.InsecureSkipVerify = true
+        }
+
         dialer := &net.Dialer{Timeout: 10 * time.Second}
         var conn net.Conn
         var c *smtp.Client
         if implicitTLS {
-                tlsc := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
                 conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsc)
                 if err != nil {
+                        es := err.Error()
+                        if strings.Contains(es, "unknown authority") || strings.Contains(es, "certificate") || strings.Contains(es, "x509") {
+                                return fmt.Errorf("TLS-подключение к %s: %v\nЭто корпоративный/самоподписанный сертификат. Включите в настройках галку «Не проверять TLS-сертификат сервера» и повторите.", addr, err)
+                        }
                         return fmt.Errorf("TLS-подключение к %s: %v", addr, err)
                 }
                 c, err = smtp.NewClient(conn, host)
@@ -240,7 +255,11 @@ func smtpSend(addr, user, pass, from, to, subject, body string, ssl bool) error 
         }
         if !implicitTLS {
                 if ok, _ := c.Extension("STARTTLS"); ok {
-                        if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+                        if err := c.StartTLS(tlsc); err != nil {
+                                es := err.Error()
+                                if strings.Contains(es, "unknown authority") || strings.Contains(es, "x509") {
+                                        return fmt.Errorf("STARTTLS: %v\nСертификат сервера подписан внутренним УЦ. Включите галку «Не проверять TLS-сертификат сервера».", err)
+                                }
                                 return fmt.Errorf("STARTTLS: %v", err)
                         }
                 }
@@ -316,7 +335,7 @@ func testWebhookURL(url string) error {
 }
 
 // testEmailNow — кнопка «Проверить» в настройках: шлёт тестовое письмо.
-func testEmailNow(smtpAddr, user, pass, from, to string, ssl bool) error {
+func testEmailNow(smtpAddr, user, pass, from, to string, ssl, noVerify bool) error {
         if strings.TrimSpace(smtpAddr) == "" || strings.TrimSpace(to) == "" {
                 return fmt.Errorf("укажите сервер и получателя")
         }
@@ -324,5 +343,5 @@ func testEmailNow(smtpAddr, user, pass, from, to string, ssl bool) error {
                 "[RemoteAdmin] тестовое письмо",
                 fmt.Sprintf("Настройки SMTP работают.\n\nИсточник: %s %s\nВремя: %s\nХост: %s\n",
                         AppName, AppVersion, time.Now().Format("2006-01-02 15:04:05"), os.Getenv("HOSTNAME")),
-                ssl)
+                ssl, noVerify)
 }

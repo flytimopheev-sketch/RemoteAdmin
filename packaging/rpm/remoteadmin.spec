@@ -1,5 +1,5 @@
 Name:           remoteadmin
-Version:        1.14.0
+Version:        1.15.0
 Release:        1%{?dist}
 Summary:        Современный SSH-менеджер группы хостов (GTK3)
 License:        MIT
@@ -73,6 +73,18 @@ DESK
 %{_datadir}/icons/hicolor/128x128/apps/remoteadmin.png
 
 %changelog
+* Tue Dec 02 2026 RemoteAdmin <admin@remoteadmin.local> 1.15.0-1
+- Почта с корпоративными SMTP: галка «Не проверять TLS-сертификат»
+  (x509 unknown authority на внутренних УЦ), подсказка в ошибке проверки
+- «О программе»: почта разработчика (mailto)
+- Действия: Копировать IP, Кто входил, Перезагрузка/Выключение (su),
+  «Обзор…» для SSH-ключа, видимый скрипт с полным путём,
+  история быстрых команд (кнопка, хранение между сеансами)
+- Плейбук: дублирование задач, экспорт/импорт ansible playbook.yml
+- Шаблоны: 8 новых пресетов (документы, порты, приложения, службы,
+  диски, крупные файлы, security-обновления, SSH-сессии)
+- Иконки: приглушённые деловые тона плиток, шестерёнка в настройках
+
 * Tue Nov 25 2026 RemoteAdmin <admin@remoteadmin.local> 1.14.0-1
 - Десять современных тем оформления (Nord, Catppuccin, One Dark, Tokyo Night,
   Gruvbox, Dracula, Everforest, Solarized Light + Aurora тёмная/светлая)

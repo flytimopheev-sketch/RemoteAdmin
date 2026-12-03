@@ -306,6 +306,24 @@ func runUpdatesAction(ips []string) {
         })
 }
 
+// runLastAction — «Кто входил» (v1.15.0): последние входы (last) и
+// текущие пользователи (who) на выбранных хостах.
+func runLastAction(ips []string) {
+        if !needCreds() {
+                return
+        }
+        logf("info", "👤 Кто входил: %d хост(ов)…", len(ips))
+        go runParallel(ips, "Кто входил", func(ip string) (string, error) {
+                out, err := execOnHost(ip,
+                        "last -a -n 10 2>/dev/null | head -12; echo; echo 'Сейчас в системе:'; who 2>/dev/null || echo '(не удалось определить)'",
+                        false)
+                if err == nil && strings.TrimSpace(out) == "" {
+                        return "данные о входах недоступны", nil
+                }
+                return out, err
+        })
+}
+
 func runQuickScript(ips []string, localPath string) {
         if len(ips) == 0 {
                 glibIdle(func() { warnDialog(app.window, "Не выбрано ни одного хоста") })

@@ -19,3 +19,8 @@ state.json
 .idea/
 .vscode/
 *.swp
+
+.build/
+dist/
+node_modules/
+manual_src/

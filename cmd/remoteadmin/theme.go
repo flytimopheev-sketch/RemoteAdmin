@@ -410,6 +410,14 @@ decoration { border-radius: 14px; box-shadow: 0 16px 52px 6px %s; background-col
                         i, a(c1, 1.0), a(c2, 1.0), a(c2, 0.60))
         }
 
+        // v1.15.0: почта разработчика в «О программе» — аккуратная ссылка
+        // без системного значка-звенья
+        w(`
+.ramail { background-color: transparent; background-image: none; border: none; padding: 0; margin: 0; }
+.ramail label { color: %s; font-size: 12px; font-weight: 600; text-shadow: none; }
+.ramail image { -gtk-icon-transform: scale(0); }
+`, p.Accent)
+
         // ---- status bar ----
         w(`
 .rastatus { background-color: %s; border-radius: 0 0 14px 14px; padding: 3px 14px; }

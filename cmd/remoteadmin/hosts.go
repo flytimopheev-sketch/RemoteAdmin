@@ -384,6 +384,18 @@ func newHostsUI() *HostsUI {
         credGrid.attach(keyE, 1, 4, 1, 1)
         credGrid.attach(keyPassE, 1, 5, 1, 1)
 
+        // v1.15.0: путь к ключу можно выбрать через обзор файлов
+        // (просьба: «путь к ssh-ключу выбрать через обзор или как?»)
+        btnKeyBrowse := buttonNew("Обзор…")
+        btnKeyBrowse.SetTooltipText("Выбрать файл приватного SSH-ключа (обычно ~/.ssh/id_ed25519 или ~/.ssh/id_rsa) через диалог открытия файлов")
+        btnKeyBrowse.Connect("clicked", func() {
+                fn := fileChooser(app.window, "Выберите приватный SSH-ключ", gtk.FILE_CHOOSER_ACTION_OPEN, "")
+                if fn != "" {
+                        keyE.SetText(fn)
+                }
+        })
+        credGrid.attach(btnKeyBrowse, 2, 4, 1, 1)
+
         userE.SetText(store.State.Username)
         keyE.SetText(store.State.KeyPath)
 
@@ -445,13 +457,46 @@ func newHostsUI() *HostsUI {
         mkAct(3, 1, 1, "SFTP",
                 "Открыть двухпанельный файловый менеджер для обмена файлами с хостами",
                 func() { app.activateNav("sftp") })
+        // v1.15.0: новые действия по просьбе «какие ещё функции можно добавить»
+        mkAct(4, 0, 1, "Копировать IP",
+                "Скопировать адреса выбранных хостов в буфер обмена (для писем, документации, inventory)",
+                func() {
+                        ips := u.selectedHosts()
+                        if len(ips) == 0 {
+                                warnDialog(app.window, "Отметьте хосты в списке")
+                                return
+                        }
+                        if cb, err := gtk.ClipboardGet(gdk.SELECTION_CLIPBOARD); err == nil && cb != nil {
+                                cb.SetText(strings.Join(ips, "\n"))
+                                logf("ok", "📋 Скопировано IP-адресов: %d", len(ips))
+                                app.setStatus(fmt.Sprintf("Скопировано: %d IP", len(ips)))
+                        }
+                })
+        mkAct(4, 1, 1, "Кто входил",
+                "Последние входы (last) и кто в системе сейчас (who) на выбранных хостах",
+                func() { runLastAction(u.selectedHosts()) })
+        mkAct(5, 0, 1, "Перезагрузка",
+                "Аккуратная перезагрузка выбранных хостов (shutdown -r now, с подтверждением)",
+                func() { u.powerAction("reboot") })
+        mkAct(5, 1, 1, "Выключение",
+                "Аккуратное выключение выбранных хостов (shutdown -h now, с подтверждением)",
+                func() { u.powerAction("poweroff") })
         rightBox.PackStart(actGrid, false, false, 0)
 
+        // v1.15.0: история быстрых команд ВИДНА — кнопка «История» рядом с
+        // полем; команды сохраняются между сеансами (state.json).
+        // Раньше история была только невидимой: стрелки ↑↓ в памяти сеанса.
+        cmdRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
         cmdE, _ := gtk.EntryNew()
         cmdE.SetWidthChars(12) // v1.13.2
         cmdE.SetPlaceholderText("Быстрая команда… (↑↓ — история)")
-        rightBox.PackStart(cmdE, false, false, 0)
+        histBtn := buttonNew("История")
+        histBtn.SetTooltipText("Показать историю быстрых команд — щёлкните по строке, чтобы подставить её в поле")
+        cmdRow.PackStart(cmdE, true, true, 0)
+        cmdRow.PackStart(histBtn, false, false, 0)
+        rightBox.PackStart(cmdRow, false, false, 0)
         hist := newHistory()
+        hist.load(store.State.QuickCmdHist)
         cmdE.Connect("key-press-event", func(_ *gtk.Entry, ev *gdk.Event) bool {
                 ke := gdk.EventKeyNewFromEvent(ev)
                 switch ke.KeyVal() {
@@ -470,6 +515,8 @@ func newHostsUI() *HostsUI {
                                 return true
                         }
                         hist.push(cmd)
+                        store.State.QuickCmdHist = hist.items
+                        _ = store.Save()
                         go runQuickCommand(ips, cmd)
                         cmdE.SetText("")
                         return true
@@ -481,6 +528,9 @@ func newHostsUI() *HostsUI {
                         return true
                 }
                 return false
+        })
+        histBtn.Connect("clicked", func() {
+                showQuickHistoryDialog(cmdE, hist)
         })
 
         sep2, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)
@@ -911,9 +961,10 @@ func (u *HostsUI) scriptRunDialog() {
         box.SetMarginBottom(6)
 
         head := labelNew("")
-        head.SetMarkup(fmt.Sprintf("<b>%s</b>  <span foreground=\"#8b93a5\">(%s)</span>\n"+
+        head.SetMarkup(fmt.Sprintf("Выбранный скрипт: <b>%s</b>  <span foreground=\"#8b93a5\">(%s)</span>\n"+
+                "<span foreground=\"#8b93a5\">Полный путь:</span> <tt>%s</tt>\n"+
                 "<span foreground=\"#8b93a5\">Будет выполнен на %d хост(ах):</span> <b>%s</b>",
-                xmlEscapeStr(filepath.Base(fn)), size, len(ips), xmlEscapeStr(strings.Join(ips, ", "))))
+                xmlEscapeStr(filepath.Base(fn)), size, xmlEscapeStr(fn), len(ips), xmlEscapeStr(strings.Join(ips, ", "))))
         head.SetXAlign(0)
         head.SetLineWrap(true)
         box.PackStart(head, false, false, 4)
@@ -1288,6 +1339,115 @@ type history struct {
 }
 
 func newHistory() *history { return &history{} }
+
+// selString — значение первой выделенной строки в колонке col (v1.15.0,
+// для диалога истории быстрых команд).
+func selString(tv *gtk.TreeView, col int) string {
+        s := selectedStrings(tv, col)
+        if len(s) == 0 {
+                return ""
+        }
+        return s[0]
+}
+
+// load восстанавливает сохранённую историю быстрых команд (v1.15.0).
+func (h *history) load(items []string) {
+        for _, s := range items {
+                if strings.TrimSpace(s) != "" {
+                        h.items = append(h.items, s)
+                }
+        }
+        if len(h.items) > 100 {
+                h.items = h.items[len(h.items)-100:]
+        }
+        h.pos = len(h.items)
+}
+
+// showQuickHistoryDialog — видимая история быстрых команд (v1.15.0):
+// щелчок по строке подставляет команду в поле; двойной — сразу выполняет.
+func showQuickHistoryDialog(cmdE *gtk.Entry, h *history) {
+        d, err := gtk.DialogNewWithButtons("История быстрых команд", app.window, gtk.DIALOG_MODAL,
+                []interface{}{"Закрыть", gtk.RESPONSE_CLOSE},
+        )
+        if err != nil || d == nil {
+                return
+        }
+        defer d.Destroy()
+        registerModal(d)
+        d.SetDefaultSize(620, 420)
+        box, _ := d.GetContentArea()
+        box.SetMarginStart(10)
+        box.SetMarginEnd(10)
+        box.SetMarginTop(8)
+        if len(h.items) == 0 {
+                lb := labelNew("История пуста — выполните первую команду через поле «Быстрая команда».")
+                lb.SetLineWrap(true)
+                box.PackStart(lb, false, false, 12)
+        } else {
+                tv, st := makeTree([]string{"Команда"}, []glib.Type{glib.TYPE_STRING})
+                for i := len(h.items) - 1; i >= 0; i-- { // свежие сверху
+                        iter := st.Append()
+                        _ = st.Set(iter, []int{0}, []interface{}{h.items[i]})
+                }
+                sel, _ := tv.GetSelection()
+                sel.SetMode(gtk.SELECTION_SINGLE)
+                sc := scrolled(tv, 0)
+                sc.SetVExpand(true)
+                box.PackStart(sc, true, true, 4)
+                hint := labelNew("Щелчок — подставить в поле · двойной щелчок — подставить и закрыть диалог")
+                addClass(hint, "ramuted")
+                hint.SetXAlign(0)
+                box.PackStart(hint, false, false, 4)
+                tv.Connect("button-press-event", func(_ *gtk.TreeView, ev *gdk.Event) bool {
+                        eb := gdk.EventButtonNewFromEvent(ev)
+                        if eb.Button() == 1 && eb.Type() == gdk.EVENT_2BUTTON_PRESS {
+                                cmdE.SetText(selString(tv, 0))
+                                d.Response(gtk.RESPONSE_CLOSE)
+                                return true
+                        }
+                        if eb.Button() == 1 && eb.Type() == gdk.EVENT_BUTTON_PRESS {
+                                cmdE.SetText(selString(tv, 0))
+                        }
+                        return false
+                })
+        }
+        box.ShowAll()
+        d.Run()
+}
+
+// powerAction — перезагрузка/выключение выбранных хостов (v1.15.0,
+// новые кнопки панели «Действия»). Всегда с явным подтверждением;
+// команда выполняется с повышением до root (su), если настроено.
+func (u *HostsUI) powerAction(mode string) {
+        ips := u.selectedHosts()
+        if len(ips) == 0 {
+                warnDialog(app.window, "Отметьте хосты в списке слева")
+                return
+        }
+        if !needCreds() {
+                return
+        }
+        var cmd, taskName, verb string
+        switch mode {
+        case "reboot":
+                cmd, taskName, verb = "shutdown -r now", "Перезагрузка", "ПЕРЕЗАГРУЗИТЬ"
+        case "poweroff":
+                cmd, taskName, verb = "shutdown -h now", "Выключение", "ВЫКЛЮЧИТЬ"
+        default:
+                return
+        }
+        text := fmt.Sprintf("%s %d хост(ов)?\n\n%s\n\nСоединения будут потеряны до включения машин.", verb, len(ips), strings.Join(ips, ", "))
+        if !confirmDialog(app.window, text) {
+                return
+        }
+        if !massGuard(ips, verb+" ("+cmd+")", 1) {
+                return
+        }
+        logf("warn", "⏻ %s: %d хост(ов): %s", taskName, len(ips), cmd)
+        go runParallel(ips, taskName, func(ip string) (string, error) {
+                return execOnHost(ip, cmd, true)
+        })
+}
 
 func (h *history) push(s string) {
         if s == "" {

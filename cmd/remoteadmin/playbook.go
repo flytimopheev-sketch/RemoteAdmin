@@ -201,8 +201,14 @@ func newPlaybookUI() *PlaybookUI {
         btnDel := buttonNew("🗑")
         btnDel.SetTooltipText("Удалить задачу (Delete)")
         btnDel.Connect("clicked", func() { u.removeSelected() })
+        // v1.15.0: дублирование задачи — конструктору часто нужна копия шага
+        // с небольшим изменением (например, та же команда для другого файла)
+        btnDup := buttonNew("⎘")
+        btnDup.SetTooltipText("Дублировать выбранную задачу (копия вставится сразу после неё)")
+        btnDup.Connect("clicked", func() { u.duplicateSelected() })
         btnRow.PackStart(btnUp, false, false, 0)
         btnRow.PackStart(btnDown, false, false, 0)
+        btnRow.PackStart(btnDup, false, false, 0)
         btnRow.PackStart(btnDel, false, false, 0)
         // «Очистить всё» — в стороне от кнопки запуска (во избежание случайного
         // клика): иконка корзины в строке инструментов списка + подтверждение.
@@ -225,6 +231,18 @@ func newPlaybookUI() *PlaybookUI {
                 }
         })
         btnRow.PackEnd(btnClearAll, false, false, 0)
+        // v1.15.0: обмен с настоящими ansible-плейбуками — экспорт/импорт YAML.
+        // Экспорт даёт готовый файл playbook.yml (с комментариями ra: —
+        // точное восстановление обратно), импорт читает и наш формат,
+        // и стандартные ключи ansible (shell/command/copy/systemd/dnf…).
+        btnImportY := buttonNew("Импорт YAML")
+        btnImportY.SetTooltipText("Загрузить задачи из ansible playbook.yml —\nподдерживаются shell, command, script, copy, replace, systemd, dnf/yum")
+        btnImportY.Connect("clicked", func() { u.importYAMLDialog() })
+        btnExportY := buttonNew("Экспорт YAML")
+        btnExportY.SetTooltipText("Сохранить плейбук как ansible playbook.yml\n(файл можно запускать ansible-playbook'ом и вернуть обратно)")
+        btnExportY.Connect("clicked", func() { u.exportYAMLDialog() })
+        btnRow.PackEnd(btnImportY, false, false, 0)
+        btnRow.PackEnd(btnExportY, false, false, 0)
         dndHint := labelNew("↷ задачи можно перетаскивать мышью")
         addClass(dndHint, "ramuted")
         dndHint.SetXAlign(0)
@@ -768,6 +786,27 @@ func (u *PlaybookUI) removeSelected() {
                 _ = store.Save()
                 u.refresh()
         }
+}
+
+// duplicateSelected — копия выбранной задачи вставляется следом (v1.15.0).
+func (u *PlaybookUI) duplicateSelected() {
+        idx := selectedInt(u.tree, pbColNum)
+        if idx < 0 || idx >= len(store.State.Playbook) {
+                warnDialog(app.window, "Выберите задачу в списке")
+                return
+        }
+        t := store.State.Playbook[idx]
+        if t.Name != "" {
+                t.Name += " (копия)"
+        }
+        tasks := append([]PlaybookTask{}, store.State.Playbook[:idx+1]...)
+        tasks = append(tasks, t)
+        tasks = append(tasks, store.State.Playbook[idx+1:]...)
+        store.State.Playbook = tasks
+        _ = store.Save()
+        u.refresh()
+        u.selectRow(idx + 1)
+        logf("ok", "⎘ Задача %d продублирована", idx+1)
 }
 
 func (u *PlaybookUI) move(dir int) {
@@ -1917,26 +1956,26 @@ func nowMs() int64 {
 // хочется чтобы работало как ansible playbooks». Объясняем модель и
 // соответствие типов задач модулям ansible.
 func showPlaybookHelp() {
-	infoDialog(app.window, "ПЛЕЙБУК = ПОСЛЕДОВАТЕЛЬНОСТЬ ЗАДАЧ (как playbook в ansible)\n\n"+
-		"Модель выполнения:\n"+
-		"1. В списке слева вы собираете задачи по порядку — это ваш «плейбук».\n"+
-		"2. Задачи выполняются СТРОГО ПО ПОРЯДКУ на каждом хосте: шаг 1 → шаг 2 → шаг 3…\n"+
-		"3. Хосты обрабатываются ПАРАЛЛЕЛЬНО (сколько задано в «Параллельно хостов»),\n"+
-		"   но внутри одного хоста порядок всегда последовательный.\n"+
-		"4. «При ошибке» = ansible any_errors_fatal/ignore_errors: остановиться,\n"+
-		"   продолжить остальные хосты или спросить.\n"+
-		"5. У каждого шага: условие запуска (RunIf ≈ ansible when), таймаут,\n"+
-		"   повторы (≈ retries), отметка «от root» (≈ become: yes).\n\n"+
-		"Типы задач соответствуют модулям ansible:\n"+
-		"• Команда → shell/command   • Скрипт → script\n"+
-		"• Копировать файл → copy   • Заменить в файле → replace/lineinfile\n"+
-		"• Служба → systemd          • Пакеты → dnf/yum\n\n"+
-		"Параметры и переменные:\n"+
-		"• Переменные {{ имя }} подставляются в команды (≈ vars), значения можно\n"+
-		"  задавать глобально и для отдельных хостов (≈ host_vars).\n"+
-		"• {{ secret:имя }} — зашифрованный секрет (≈ ansible-vault), в журнале\n"+
-		"  значения замаскированы.\n\n"+
-		"Порядок задач можно менять стрелками ↑↓ или перетаскиванием мышью.\n"+
-		"«Сохранить как шаблон» — это переиспользуемый сценарий (≈ роль),\n"+
-		"его можно запускать и по расписанию во вкладке «Планировщик».")
+        infoDialog(app.window, "ПЛЕЙБУК = ПОСЛЕДОВАТЕЛЬНОСТЬ ЗАДАЧ (как playbook в ansible)\n\n"+
+                "Модель выполнения:\n"+
+                "1. В списке слева вы собираете задачи по порядку — это ваш «плейбук».\n"+
+                "2. Задачи выполняются СТРОГО ПО ПОРЯДКУ на каждом хосте: шаг 1 → шаг 2 → шаг 3…\n"+
+                "3. Хосты обрабатываются ПАРАЛЛЕЛЬНО (сколько задано в «Параллельно хостов»),\n"+
+                "   но внутри одного хоста порядок всегда последовательный.\n"+
+                "4. «При ошибке» = ansible any_errors_fatal/ignore_errors: остановиться,\n"+
+                "   продолжить остальные хосты или спросить.\n"+
+                "5. У каждого шага: условие запуска (RunIf ≈ ansible when), таймаут,\n"+
+                "   повторы (≈ retries), отметка «от root» (≈ become: yes).\n\n"+
+                "Типы задач соответствуют модулям ansible:\n"+
+                "• Команда → shell/command   • Скрипт → script\n"+
+                "• Копировать файл → copy   • Заменить в файле → replace/lineinfile\n"+
+                "• Служба → systemd          • Пакеты → dnf/yum\n\n"+
+                "Параметры и переменные:\n"+
+                "• Переменные {{ имя }} подставляются в команды (≈ vars), значения можно\n"+
+                "  задавать глобально и для отдельных хостов (≈ host_vars).\n"+
+                "• {{ secret:имя }} — зашифрованный секрет (≈ ansible-vault), в журнале\n"+
+                "  значения замаскированы.\n\n"+
+                "Порядок задач можно менять стрелками ↑↓ или перетаскиванием мышью.\n"+
+                "«Сохранить как шаблон» — это переиспользуемый сценарий (≈ роль),\n"+
+                "его можно запускать и по расписанию во вкладке «Планировщик».")
 }
