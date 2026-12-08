@@ -103,6 +103,9 @@ func main() {
         } else {
                 startScheduler()
         }
+        // v1.16.0: REST API (если включён в настройках) — мониторинг и журнал
+        // открываются браузером на http://127.0.0.1:8087/
+        startRestAPI()
 
         if selftest {
                 logf("ok", "Selftest: интерфейс собран, хостов в state: %d", len(store.State.Hosts))

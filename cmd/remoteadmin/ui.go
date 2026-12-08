@@ -607,7 +607,7 @@ var navItems = []navItem{
         {"hosts", "Хосты", "server"},
         {"playbook", "Плейбук", "play"},
         {"templates", "Шаблоны", "copy"},
-        {"chains", "Цепочки", "chain"},
+        {"chains", "Сценарии", "chain"},
         {"sched", "Планировщик", "clock"},
         {"monitor", "Мониторинг", "pulse"},
         {"sftp", "SFTP", "folder"},

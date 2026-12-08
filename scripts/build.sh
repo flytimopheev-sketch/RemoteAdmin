@@ -12,7 +12,7 @@
 #   GTKLIB    — GTK3 lib dir to bundle into AppImage (auto-detected)
 set -e
 cd "$(dirname "$0")/.."
-export VERSION=1.15.0
+export VERSION=1.16.0
 export RELEASE=1
 export PKGNAME=remoteadmin
 export OUT=${OUT:-dist}

@@ -182,6 +182,8 @@ func (l *LogArea) exportText() {
 
 // logf logs into the app log area from anywhere.
 func logf(kind, format string, args ...interface{}) {
+        // v1.16.0: кольцо последних событий для REST API (браузер/демон)
+        journalAppend(kind, fmt.Sprintf(format, args...))
         if app == nil || app.log == nil {
                 fmt.Printf("[%s] %s\n", kind, fmt.Sprintf(format, args...))
                 return
