@@ -113,6 +113,9 @@ jobs:
           npm i playwright >/dev/null 2>&1
           npx playwright install --with-deps chromium >/dev/null 2>&1
           node render.js
+          # v1.18.0: render.js пишет PDF относительно CWD (manual_src) —
+          # копируем в основной dist для загрузки в релиз
+          cp manual_src/dist/*.pdf dist/ 2>/dev/null || cp ../dist/*.pdf dist/ 2>/dev/null || true
           ls -la ../dist/
 
       - name: Create release
