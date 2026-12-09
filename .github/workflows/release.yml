@@ -88,14 +88,16 @@ jobs:
         run: |
           mkdir -p manual_src/images
           cp docs/manual.html manual_src/manual.html
-          cp docs/screenshots/*.png manual_src/images/
+          # v1.17.0: скриншоты в репо переехали в docs/images (page_01..11, включая «Плагины»);
+          # копируем именно их — docs/screenshots остался со старыми именами
+          cp docs/images/*.png manual_src/images/
           cat > manual_src/render.js <<'EOF'
           const { chromium } = require('playwright');
           const path = require('path');
           (async () => {
             const browser = await chromium.launch({ args: ['--no-sandbox', '--force-color-profile=srgb'] });
             const page = await browser.newPage({ viewport: { width: 720, height: 1020 } });
-            await page.goto('file://' + path.resolve('manual_src/manual.html'), { waitUntil: 'load', timeout: 60000 });
+            await page.goto('file://' + path.resolve('manual.html'), { waitUntil: 'load', timeout: 60000 });
             await page.waitForTimeout(2500);
             await page.pdf({
               path: 'dist/RemoteAdmin-Manual-' + process.env.RA_VER + '-ru.pdf',
