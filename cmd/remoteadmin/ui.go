@@ -37,6 +37,7 @@ type application struct {
         mtUI        *MultiTermUI
         repUI       *ReportsUI
         auditUI     *AuditUI
+        pluginsUI   *PluginsUI
 }
 
 var app *application
@@ -610,6 +611,7 @@ var navItems = []navItem{
         {"chains", "Сценарии", "chain"},
         {"sched", "Планировщик", "clock"},
         {"monitor", "Мониторинг", "pulse"},
+        {"plugins", "Плагины", "plugin"},
         {"sftp", "SFTP", "folder"},
         {"multiterm", "Терминалы", "term"},
         {"reports", "Журнал", "doc"},
@@ -628,6 +630,7 @@ var navColors = map[string][2]string{
         "chains":    {"#96793a", "#7f6831"}, // бронза
         "sched":     {"#3a7f66", "#2e6852"}, // сосна
         "monitor":   {"#a05555", "#88494f"}, // приглушённый кирпич
+        "plugins":   {"#7f5a3c", "#6a4a32"}, // тёмная бронза (пазл-модули)
         "sftp":      {"#377a75", "#2b645f"}, // бирюза-сланец
         "multiterm": {"#5c58a5", "#4b4889"}, // фиалка-сланец
         "reports":   {"#41708f", "#35607c"}, // сталь
@@ -791,6 +794,10 @@ func (a *application) activateNav(id string) {
         case "audit":
                 if a.auditUI != nil {
                         a.auditUI.refresh()
+                }
+        case "plugins":
+                if a.pluginsUI != nil {
+                        a.pluginsUI.refresh()
                 }
         }
 }
@@ -1080,6 +1087,8 @@ func buildApp(selftest bool) error {
         app.pages.AddNamed(app.repUI.widget, "reports")
         app.auditUI = newAuditUI()
         app.pages.AddNamed(app.auditUI.widget, "audit")
+        app.pluginsUI = newPluginsUI()
+        app.pages.AddNamed(app.pluginsUI.widget, "plugins")
 
         app.activateNav("hosts")
         // восстановление последней сессии: геометрия окна, активная вкладка,

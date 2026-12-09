@@ -117,12 +117,13 @@ code, .mono{font-family:'DejaVu Sans Mono',monospace;font-size:12.5px;background
     <div class="f"><span class="dot"></span><span><b>Терминалы в окнах</b> — mc, top, перемещение окон</span></div>
     <div class="f"><span class="dot"></span><span><b>SFTP</b> — двухпанельный менеджер файлов</span></div>
     <div class="f"><span class="dot"></span><span><b>su → root</b> — вход пользователем, права через su</span></div>
-    <div class="f"><span class="dot"></span><span><b>Мониторинг</b> — CPU, RAM, диски и графики</span></div>
+    <div class="f"><span class="dot"></span><span><b>Мониторинг</b> — CPU, RAM, диски, обновления и графики</span></div>
+    <div class="f"><span class="dot"></span><span><b>Плагины</b> — свои команды без перекомпиляции</span></div>
     <div class="f"><span class="dot"></span><span><b>Аудит</b> — кто, когда, что и на каких хостах</span></div>
     <div class="f"><span class="dot"></span><span><b>Фоновый планировщик</b> — cron работает при закрытом окне</span></div>
   </div>
   <div class="cover-meta">
-    <div>Версия <b>1.16.0</b> · РЕД ОС 8 / Linux</div>
+    <div>Версия <b>1.17.0</b> · РЕД ОС 8 / Linux</div>
     <div><b>RemoteAdmin</b> · 2026</div>
   </div>
 </div>
@@ -150,7 +151,7 @@ code, .mono{font-family:'DejaVu Sans Mono',monospace;font-size:12.5px;background
 <div class="card">
   <div class="c-title">Состав поставки</div>
   <p><b>RPM-пакет</b> — для РЕД ОС 8 и других систем на базе RHEL 8 (устанавливается командой
-  <code>dnf install remoteadmin-1.16.0-1.x86_64.rpm</code>).</p>
+  <code>dnf install remoteadmin-1.17.0-1.x86_64.rpm</code>).</p>
   <p><b>DEB-пакет</b> — для Astra Linux, Debian и Ubuntu.</p>
   <p><b>AppImage и архив исходников</b> — для запуска без установки и для сборки самостоятельно.</p>
 </div>
@@ -161,8 +162,8 @@ code, .mono{font-family:'DejaVu Sans Mono',monospace;font-size:12.5px;background
   <p><b>На серверах:</b> работающий sshd, учётная запись пользователя и — при необходимости
   повышения прав — пароль root (используется через <code>su</code>).</p>
 </div>
-<p class="body-text">Все десять разделов программы собраны в левой навигационной панели: Хосты, Плейбук,
-Шаблоны, Цепочки, Планировщик, Мониторинг, SFTP, Терминалы, Журнал и Аудит. Внизу каждого
+<p class="body-text">Все одиннадцать разделов программы собраны в левой навигационной панели: Хосты, Плейбук,
+Шаблоны, Сценарии, Планировщик, Мониторинг, Плагины, SFTP, Терминалы, Журнал и Аудит. Внизу каждого
 раздела находится постоянная панель «Выполнение / Вывод / События» — она показывает ход
 запусков и не исчезает при переключении вкладок. Границу между рабочей областью и этой
 панелью можно тянуть мышью: положение запоминается между сеансами.</p>
@@ -229,6 +230,14 @@ SFTP и Терминал. Поиск по списку открывается с
   хостах с учётом параллельности и таймаутов. Если задан root-пароль, есть переключатель
   «от root» — команда будет выполнена через <code>su</code>. Вывод каждой пары «хост — команда»
   попадает в нижнюю панель и в журнал.</p>
+</div>
+<div class="card">
+  <div class="c-title">Массовое перемещение в группы</div>
+  <p>Выделите сразу несколько хостов (<kbd>Ctrl</kbd> или <kbd>Shift</kbd> + щелчок) и перетащите
+  их на строку группы слева — переместятся <b>все выделенные</b>: журнал покажет
+  «N хост(ов) → группа». Это быстрее, чем переносить машины по одной: после
+  массового переезда хосты сразу пересортируются, а группа появится в списке,
+  даже если была создана прямо во время перетаскивания.</p>
 </div>
 <div class="card">
   <div class="c-title">Скрипт</div>
@@ -456,12 +465,56 @@ SFTP и Терминал. Поиск по списку открывается с
   <div class="c-title">REST API и веб-дашборд (v1.16)</div>
   <p>В настройках включается локальный веб-сервер (по умолчанию <b>http://127.0.0.1:8087/</b>): страница мониторинга с таблицей хостов и журналом открывается обычным браузером и обновляется каждые 20 секунд. Данные доступны и как JSON: <code>/api/status</code>, <code>/api/hosts</code>, <code>/api/monitor</code>, <code>/api/journal</code>, <code>/api/audit</code> — удобно для своих скриптов и дашбордов.</p>
   <p>Если закрыть окно программы и запустить <code>remoteadmin --scheduler-daemon</code>, дашборд продолжает работать: видно, что GUI выключен (поле <code>gui_open: false</code> в /api/status), а мониторинг и журнал остаются доступны. По умолчанию сервер слушает только 127.0.0.1 — доступ лишь с этого же компьютера; адрес 0.0.0.0 открывает доступ по сети и годится только для доверенной сети.</p>
+<div class="card">
+  <div class="c-title">Экспорт инвентаризации в CSV (v1.17)</div>
+  <p>Кнопка <b>«Экспорт CSV»</b> выгружает все хосты «как на экране»: имя, IP, группа,
+  CPU/RAM/диск, load, ядро, время работы, статус обновлений и статус хоста.
+  Файл сохраняется с BOM и разделителем «;» — LibreOffice и Excel открывают его
+  без настройки импорта. Удобно для инвентаризации оборудования и сверки
+  с данными GLPI и других инвентарных систем.</p>
 </div>
 </div>
 
-<!-- 9. SFTP -->
+<!-- 9. Плагины -->
 <div class="chapter-header">
   <div class="sec-tag">Глава 9</div>
+  <div class="sec-title">Плагины — свои команды</div>
+  <div class="divider"></div>
+</div>
+<p class="body-text">Вкладка «Плагины» (v1.17) — библиотека <b>ваших собственных команд</b>, которые
+запускаются на выделенных хостах одним кликом. Это ответ на частый вопрос
+«а можно ли добавить свою операцию без пересборки программы»: команда любая,
+список задаётся администратором и хранится в файле
+<code>~/.config/RemoteAdmin/plugins.json</code> — его можно править вручную и переносить
+между рабочими станциями.</p>
+<div class="shot"><div class="frame"><img src="images/page_07_plugins.png" alt="Вкладка Плагины"></div>
+<div class="cap">Вкладка «Плагины»: стартовый набор для РЕД ОС и кнопки запуска</div></div>
+<div class="card">
+  <div class="c-title">Как пользоваться</div>
+  <p><b>1.</b> Выделите хосты на вкладке «Хосты» (<kbd>Ctrl</kbd>/<kbd>Shift</kbd> + щелчок).
+  <b>2.</b> Откройте «Плагины» и выберите плагин в списке. <b>3.</b> Нажмите
+  «Запустить на выделенных» — команда выполнится параллельно на всех выбранных
+  машинах, результат появится в нижней панели «Выполнение», в журнале и аудите.</p>
+  <p><b>Новый плагин</b> — форма с полями: название, команда shell, описание и галочка
+  <b>sudo</b> (команда выполнится с повышением прав через пароль root). В стартовый
+  набор входят четыре плагина для РЕД ОС: «Свободное место» (<code>df -h</code>),
+  «Проверить обновления» (<code>dnf check-update</code> без установки пакетов),
+  «Кто в системе» (<code>who</code> + <code>last</code>) и «Топ процессов по CPU»
+  (<code>ps aux --sort=-%cpu</code>).</p>
+  <p>Выполнение идёт через общий раннер задач: как и обычные запуски, плагины
+  попадают в журнал «Выполнение/Вывод», в постоянный аудит «кто, когда, что и
+  на каких хостах», а при включённых уведомлениях — в e-mail (категория
+  «ручные запуски») и webhook.</p>
+</div>
+<div class="note"><b>Порядок работы с файлом плагинов.</b> Кнопка «Открыть файл» пишет путь
+к <code>plugins.json</code> в журнал. Формат простой JSON-массив: <code>name</code>,
+<code>command</code>, <code>description</code>, <code>sudo</code>. Если файл пуст или
+сломан, программа предложит стартовый набор заново — ваши изменения вернутся
+при первой правке.</div>
+
+<!-- 10. SFTP -->
+<div class="chapter-header">
+  <div class="sec-tag">Глава 10</div>
   <div class="sec-title">SFTP — менеджер файлов</div>
   <div class="divider"></div>
 </div>
@@ -469,7 +522,7 @@ SFTP и Терминал. Поиск по списку открывается с
 справа — сервер. Выберите хост в списке сверху, и программа подключится: вход выполняется
 под учётной записью пользователя, а если включён режим «Использовать root», все операции,
 которые пользователю недоступны, автоматически выполняются через <code>su</code>.</p>
-<div class="shot"><div class="frame"><img src="images/page_07_sftp.png" alt="Вкладка SFTP"></div>
+<div class="shot"><div class="frame"><img src="images/page_08_sftp.png" alt="Вкладка SFTP"></div>
 <div class="cap">Вкладка «SFTP»: две панели, загрузка/скачивание, сравнение и зеркалирование каталогов</div></div>
 <div class="card">
   <div class="c-title">Просмотрщик PDF и изображений (v1.16)</div>
@@ -496,7 +549,7 @@ SFTP и Терминал. Поиск по списку открывается с
 
 <!-- 10. Терминалы -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 10</div>
+  <div class="sec-tag">Глава 11</div>
   <div class="sec-title">Терминалы</div>
   <div class="divider"></div>
 </div>
@@ -505,7 +558,7 @@ SFTP и Терминал. Поиск по списку открывается с
 используется в GNOME Terminal. Это значит: полноценная эмуляция xterm-256color, ANSI-цвета,
 прокрутка со скроллбэком и — главное — <b>работа полноэкранных программ</b>:
 mc (Midnight Commander), top, htop, vim работают точно так же, как в обычном терминале.</p>
-<div class="shot"><div class="frame"><img src="images/page_08_multiterm.png" alt="Вкладка Терминалы"></div>
+<div class="shot"><div class="frame"><img src="images/page_09_multiterm.png" alt="Вкладка Терминалы"></div>
 <div class="cap">Вкладка «Терминалы»: сетка сессий, переключатель su → root, строка broadcast</div></div>
 <div class="shot"><div class="frame"><img src="images/term_windows.png" alt="Терминалы в отдельных окнах"></div>
 <div class="cap">Начиная с 1.12: каждый терминал открывается в собственном окне — рамку можно
@@ -552,7 +605,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 11. Нижняя панель -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 11</div>
+  <div class="sec-tag">Глава 12</div>
   <div class="sec-title">Панель «Выполнение / Вывод / События»</div>
   <div class="divider"></div>
 </div>
@@ -601,7 +654,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 12. Журнал -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 12</div>
+  <div class="sec-tag">Глава 13</div>
   <div class="sec-title">Журнал и отчёты</div>
   <div class="divider"></div>
 </div>
@@ -610,7 +663,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 и предупреждения, только успешные. Щелчок по записи показывает детали в правой панели,
 двойной — разворачивает вывод во всё окно. Границу между списком и деталями можно
 тянуть мышью: правая панель растягивается, длинный вывод виден целиком с прокруткой.</p>
-<div class="shot"><div class="frame"><img src="images/page_09_reports.png" alt="Вкладка Журнал"></div>
+<div class="shot"><div class="frame"><img src="images/page_10_reports.png" alt="Вкладка Журнал"></div>
 <div class="cap">Вкладка «Журнал»: список записей со статусами и панель деталей</div></div>
 <div class="card">
   <div class="c-title">Экспорт отчётов</div>
@@ -622,7 +675,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 13. Аудит и безопасность -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 13</div>
+  <div class="sec-tag">Глава 14</div>
   <div class="sec-title">Аудит и безопасность</div>
   <div class="divider"></div>
 </div>
@@ -631,7 +684,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 открытие терминала, запуск плейбука, повышение до root — записывается с меткой времени
 и списком затронутых хостов. Записи фильтруются по типу и дате, экспортируются в CSV
 и HTML. Аудит хранится локально и защищён так же, как остальное хранилище.</p>
-<div class="shot"><div class="frame"><img src="images/page_10_audit.png" alt="Вкладка Аудит"></div>
+<div class="shot"><div class="frame"><img src="images/page_11_audit.png" alt="Вкладка Аудит"></div>
 <div class="cap">Вкладка «Аудит»: кто, когда, что и на каких хостах</div></div>
 <div class="card">
   <div class="c-title">Безопасность как часть интерфейса</div>
@@ -648,7 +701,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 14. Настройки -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 14</div>
+  <div class="sec-tag">Глава 15</div>
   <div class="sec-title">Настройки и уведомления</div>
   <div class="divider"></div>
 </div>
@@ -682,7 +735,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 15. Горячие клавиши -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 15</div>
+  <div class="sec-tag">Глава 16</div>
   <div class="sec-title">Горячие клавиши</div>
   <div class="divider"></div>
 </div>
@@ -703,7 +756,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 16. Решение проблем -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 16</div>
+  <div class="sec-tag">Глава 17</div>
   <div class="sec-title">Решение проблем</div>
   <div class="divider"></div>
 </div>
@@ -735,7 +788,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
 
 <!-- 17. Архитектура -->
 <div class="chapter-header">
-  <div class="sec-tag">Глава 17</div>
+  <div class="sec-tag">Глава 18</div>
   <div class="sec-title">Архитектура: стек, бэкенд, фронтенд, ядро</div>
   <div class="divider"></div>
 </div>
