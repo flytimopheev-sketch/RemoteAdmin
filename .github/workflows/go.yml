@@ -26,7 +26,9 @@ jobs:
       run: go build -v ./cmd/remoteadmin
 
     - name: Vet
-      run: go vet ./cmd/remoteadmin
+      # unsafeptr=false: gotk3-паттерн unsafe.Pointer(Native()) в dnd_cgo.go —
+      # ложное срабатывание (Native() — документированный uintptr gotk3).
+      run: go vet -unsafeptr=false ./cmd/remoteadmin
 
     # v1.18.0: тесты с детектором гонок данных — особенно связка
     # «SSH-горутина → обновление UI» (кэш метрик, журнал, результаты задач).
