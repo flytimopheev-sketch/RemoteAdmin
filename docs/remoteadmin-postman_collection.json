@@ -1,0 +1,121 @@
+{
+  "info": {
+    "name": "RemoteAdmin REST API",
+    "description": "Коллекция примеров для локального REST API RemoteAdmin (v1.16.0+, /metrics — с v1.18.0). Включите API в Настройки → REST API. По умолчанию: http://127.0.0.1:8087/",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://127.0.0.1:8087",
+      "description": "Адрес REST API RemoteAdmin (Настройки → REST API: порт и адрес)"
+    }
+  ],
+  "item": [
+    {
+      "name": "HTML-дашборд",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/",
+          "host": ["{{base}}"],
+          "path": [""]
+        },
+        "description": "Веб-страница мониторинга и журнала для браузера. В Postman открывайте во вкладке Body → Preview."
+      }
+    },
+    {
+      "name": "Состояние приложения",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/status",
+          "host": ["{{base}}"],
+          "path": ["api", "status"]
+        },
+        "description": "Режим (gui|daemon), версия, время, число хостов. gui_open=false — окно закрыто, работает фоновый демон."
+      }
+    },
+    {
+      "name": "Список хостов",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/hosts",
+          "host": ["{{base}}"],
+          "path": ["api", "hosts"]
+        },
+        "description": "Все хосты: ip, name, group, env."
+      }
+    },
+    {
+      "name": "Метрики мониторинга",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/monitor",
+          "host": ["{{base}}"],
+          "path": ["api", "monitor"]
+        },
+        "description": "Последние измерения по каждому хосту: online, cpu_pct, ram_pct, disk_pct, load1, kernel, uptime, updates, ts (unix-время замера, с v1.18.0)."
+      }
+    },
+    {
+      "name": "Журнал (20 последних)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/journal?n=20",
+          "host": ["{{base}}"],
+          "path": ["api", "journal"],
+          "query": [
+            {
+              "key": "n",
+              "value": "20",
+              "description": "Сколько событий вернуть (1..500, по умолчанию 100)"
+            }
+          ]
+        },
+        "description": "Кольцо событий журнала: time, kind (ok|fail|warn|cmd|accent|info), text."
+      }
+    },
+    {
+      "name": "Аудит (10 последних)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/audit?n=10",
+          "host": ["{{base}}"],
+          "path": ["api", "audit"],
+          "query": [
+            {
+              "key": "n",
+              "value": "10",
+              "description": "Сколько записей вернуть (1..500, по умолчанию 100)"
+            }
+          ]
+        },
+        "description": "Кто/когда/что запускал и на каких хостах: time, user, action, hosts, ok/fail/warn, seconds, details."
+      }
+    },
+    {
+      "name": "Метрики Prometheus",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/metrics",
+          "host": ["{{base}}"],
+          "path": ["metrics"]
+        },
+        "description": "Экспозиция в формате Prometheus (text/plain; version=0.0.4): remoteadmin_host_cpu_percent, remoteadmin_host_ram_percent, remoteadmin_host_disk_percent, remoteadmin_host_load1, remoteadmin_host_up, remoteadmin_hosts_total, remoteadmin_hosts_online, remoteadmin_build_info."
+      }
+    }
+  ]
+}

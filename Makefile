@@ -2,7 +2,7 @@
 # Стандартная сборка: make build (нужны GTK3 dev-пакеты: libgtk-3-dev)
 # Полные пакеты (RPM/deb/AppImage): make packages
 
-VERSION ?= 1.12.0
+VERSION ?= 1.18.0
 PKG     := ./cmd/remoteadmin
 BIN     := remoteadmin
 
@@ -13,24 +13,24 @@ export GOFLAGS=-mod=vendor
 all: build
 
 build: ## Сборка бинарника (нужны pkg-config, libgtk-3-dev)
-	CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o $(BIN) $(PKG)
+        CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o $(BIN) $(PKG)
 
 test: ## Юнит-тесты
-	go test ./cmd/...
+        go test ./cmd/...
 
 vet: ## Статический анализ
-	go vet ./cmd/...
+        go vet ./cmd/...
 
 selftest: build ## Headless-самопроверка интерфейса (Xvfb)
-	./$(BIN) --selftest
+        ./$(BIN) --selftest
 
 packages: ## Все пакеты: RPM (РЕД ОС 8), deb, AppImage, source tar.gz
-	./scripts/build.sh
+        ./scripts/build.sh
 
 rpm: packages ## синоним packages
 
 clean: ## Удалить артефакты сборки
-	rm -f $(BIN) icon.png
+        rm -f $(BIN) icon.png
 
 help: ## Подсказка по целям
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'
+        @grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'

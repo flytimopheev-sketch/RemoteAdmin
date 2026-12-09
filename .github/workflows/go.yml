@@ -25,5 +25,20 @@ jobs:
     - name: Build
       run: go build -v ./cmd/remoteadmin
 
-    - name: Test
-      run: go test -v ./cmd/...
+    - name: Vet
+      run: go vet ./cmd/remoteadmin
+
+    # v1.18.0: тесты с детектором гонок данных — особенно связка
+    # «SSH-горутина → обновление UI» (кэш метрик, журнал, результаты задач).
+    - name: Test (race detector)
+      run: go test -v -race -timeout 10m ./cmd/...
+
+    # v1.18.0: E2E-дымок — приложение стартует под Xvfb, проходит
+    # самопроверку интерфейса и корректно завершается с кодом 0.
+    - name: E2E smoke (Xvfb, --selftest)
+      run: |
+        sudo apt-get install -y --no-install-recommends xvfb
+        go build -o remoteadmin ./cmd/remoteadmin
+        export XDG_CONFIG_HOME="$(mktemp -d)"
+        xvfb-run -a -s "-screen 0 1280x800x24" ./remoteadmin --selftest
+        echo "E2E smoke: EXIT=0 — приложение стартовало и корректно завершилось"

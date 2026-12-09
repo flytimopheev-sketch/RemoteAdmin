@@ -121,9 +121,10 @@ code, .mono{font-family:'DejaVu Sans Mono',monospace;font-size:12.5px;background
     <div class="f"><span class="dot"></span><span><b>Плагины</b> — свои команды без перекомпиляции</span></div>
     <div class="f"><span class="dot"></span><span><b>Аудит</b> — кто, когда, что и на каких хостах</span></div>
     <div class="f"><span class="dot"></span><span><b>Фоновый планировщик</b> — cron работает при закрытом окне</span></div>
+    <div class="f"><span class="dot"></span><span><b>REST API и /metrics</b> — Grafana, Prometheus, интеграции</span></div>
   </div>
   <div class="cover-meta">
-    <div>Версия <b>1.17.0</b> · РЕД ОС 8 / Linux</div>
+    <div>Версия <b>1.18.0</b> · РЕД ОС 8 / Linux</div>
     <div><b>RemoteAdmin</b> · 2026</div>
   </div>
 </div>
@@ -151,7 +152,7 @@ code, .mono{font-family:'DejaVu Sans Mono',monospace;font-size:12.5px;background
 <div class="card">
   <div class="c-title">Состав поставки</div>
   <p><b>RPM-пакет</b> — для РЕД ОС 8 и других систем на базе RHEL 8 (устанавливается командой
-  <code>dnf install remoteadmin-1.17.0-1.x86_64.rpm</code>).</p>
+  <code>dnf install remoteadmin-1.18.0-1.x86_64.rpm</code>).</p>
   <p><b>DEB-пакет</b> — для Astra Linux, Debian и Ubuntu.</p>
   <p><b>AppImage и архив исходников</b> — для запуска без установки и для сборки самостоятельно.</p>
 </div>
@@ -829,6 +830,60 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
   RPM поверх старого, настройки и журналы сохраняются.</p>
 </div>
 
+<!-- 19. Интеграции и тесты -->
+<div class="chapter-header">
+  <div class="sec-tag">Глава 19</div>
+  <div class="sec-title">Интеграции: REST API, Prometheus, Grafana и тесты</div>
+  <div class="divider"></div>
+</div>
+<p class="body-text">С версии 1.16.0 RemoteAdmin умеет отдавать своё состояние локальному REST API,
+а с 1.18.0 — метрики в формате Prometheus. Это делает программу «родной» для
+экосистемы Grafana: базовый мониторинг — вообще без плагинов, а расширенный —
+через готовый дашборд из комплекта поставки.</p>
+<div class="card">
+  <div class="c-title">Эндпоинты REST API (включаются в «Настройках»)</div>
+  <p><b>GET /</b> — веб-дашборд для браузера: таблица мониторинга и журнал с
+  автообновлением. <b>GET /api/status</b> — режим (gui/daemon), версия, число
+  хостов. <b>GET /api/hosts</b> — список хостов с группами и средами.
+  <b>GET /api/monitor</b> — последние метрики каждого хоста (CPU, RAM, диск,
+  load, ядро, аптайм, обновления и метка времени <code>ts</code>).
+  <b>GET /api/journal?n=100</b> и <b>GET /api/audit?n=100</b> — журнал и аудит.
+  <b>GET /metrics</b> — экспозиция Prometheus. По умолчанию API слушает только
+  127.0.0.1:8087 и не отдаёт пароли и ключи.</p>
+</div>
+<div class="card">
+  <div class="c-title">Prometheus и Grafana</div>
+  <p>Добавьте в <code>prometheus.yml</code> задачу сборки с адресом
+  <code>127.0.0.1:8087</code> — и метрики <code>remoteadmin_host_cpu_percent</code>,
+  <code>remoteadmin_host_ram_percent</code>, <code>remoteadmin_host_disk_percent</code>,
+  <code>remoteadmin_host_load1</code>, <code>remoteadmin_host_up</code> появятся в Grafana
+  нативно: тренды, алерты («диск занят больше 90%»), бар-гейджи по хостам.
+  В каталоге <code>docs/grafana</code> лежит готовый дашборд «RemoteAdmin — мониторинг
+  хостов» и инструкция: панели состояния — через Infinity Data Source (JSON API),
+  тренды — через Prometheus. Примеры curl-запросов и коллекция Postman — в
+  <code>docs/api-examples.md</code>.</p>
+</div>
+<div class="card">
+  <div class="c-title">REST API при закрытом окне</div>
+  <p>Запустите фоновый демон <code>remoteadmin --scheduler-daemon</code> (или
+  услугу systemd): он продолжит опрашивать хосты, обновлять веб-дашборд, JSON,
+  /metrics и отправлять e-mail-алерты. Внешние системы видят режим через
+  <code>/api/status</code>: поле <code>mode</code> = «daemon», <code>gui_open</code> = false.</p>
+</div>
+<div class="card">
+  <div class="c-title">Тесты (v1.18.0)</div>
+  <p>Чистая логика покрыта юнит-тестами: cron-парсер, движок плейбуков (политики
+  ошибок, авто-повторы, отмена во время ожидания, переменные), менеджер
+  секретов (AES-256-GCM), маскирование паролей, REST API. В CI тесты гоняются
+  с детектором гонок данных (<code>go test -race</code>) — особенно важная связка
+  «SSH-горутина → обновление интерфейса». Дымовой E2E-тест запускает приложение
+  под Xvfb в headless-режиме и проверяет, что оно стартует, загружает конфиг и
+  корректно завершается. Локально: <code>make test</code>.
+  На заметку: если пароли перестали расшифровываться (перенос конфига на другую
+  машину), программа теперь честно оставит поле пароля пустым и попросит ввести
+  заново — а не подставит шифротекст, ломавший SMTP-авторизацию.</p>
+</div>
+
 </div><!-- /main-content -->
 
 <!-- ================= ФИНАЛ ================= -->
@@ -836,7 +891,7 @@ mc (Midnight Commander), top, htop, vim работают точно так же,
   <div class="big">Администрируйте <span>спокойно.</span></div>
   <div class="sub">RemoteAdmin берёт на себя рутину: массовость, порядок в задачах,
   права, журналы и историю. Вам остаётся только решать, что делать.</div>
-  <div class="meta">RemoteAdmin 1.13.0 · РЕД ОС 8 · Полное руководство · 2026</div>
+  <div class="meta">RemoteAdmin 1.18.0 · РЕД ОС 8 · Полное руководство · 2026</div>
 </div>
 
 </body>

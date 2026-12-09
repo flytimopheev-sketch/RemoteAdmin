@@ -51,8 +51,9 @@ type hostStat struct {
         MemPct  float64
         DiskPct float64
         Load1   float64
-        Kernel  string // uname -r (v1.16.0)
-        UpSec   int64  // время работы, секунд (/proc/uptime) (v1.16.0)
+        Kernel  string    // uname -r (v1.16.0)
+        UpSec   int64     // время работы, секунд (/proc/uptime) (v1.16.0)
+        Ts      time.Time // момент замера (v1.18.0: поле ts в /api/monitor — тренды в Grafana)
         Err     string
 }
 
@@ -564,7 +565,7 @@ func (u *MonitorUI) collectStat(ip string) hostStat {
 // почтовых алертов. CPU считается по текущим счётчикам (оценка «с момента
 // загрузки», как при первом опросе в GUI).
 func collectStatFor(ip string) hostStat {
-        st := hostStat{}
+        st := hostStat{Ts: time.Now()}
         out, err := execOnHost(ip,
                 "echo CPU $(grep '^cpu ' /proc/stat); "+
                         "echo MEM $(grep -E 'MemTotal|MemAvailable' /proc/meminfo | tr '\n' ' '); "+

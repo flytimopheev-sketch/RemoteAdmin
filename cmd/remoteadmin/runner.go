@@ -433,12 +433,21 @@ func (s *RunSession) hostFailed(ip string) bool {
         return false
 }
 
+// testExecHook — подмена выполнения задачи в юнит-тестах (v1.18.0).
+// В продакшене всегда nil: логика повторов/таймаутов/политик ошибок движка
+// тестируется без реального SSH (в тест подставляется фальшивый «сервер»).
+var testExecHook func(s *RunSession, cl *ssh.Client, ip string, raw PlaybookTask, creds SSHCreds) TaskResult
+
 // execTaskWithRetries — выполнение с авто-повторами (если разрешены задачей).
 func (s *RunSession) execTaskWithRetries(cl *ssh.Client, ip string, raw PlaybookTask, creds SSHCreds) TaskResult {
+        execOnce := (*RunSession).execTaskOnce
+        if testExecHook != nil {
+                execOnce = testExecHook
+        }
         attempt := 0
         for {
                 attempt++
-                res := s.execTaskOnce(cl, ip, raw, creds)
+                res := execOnce(s, cl, ip, raw, creds)
                 res.Attempt = attempt
                 if res.Status != StError {
                         return res

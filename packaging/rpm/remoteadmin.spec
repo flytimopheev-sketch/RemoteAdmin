@@ -1,5 +1,5 @@
 Name:           remoteadmin
-Version:        1.17.0
+Version:        1.18.0
 Release:        1%{?dist}
 Summary:        Современный SSH-менеджер группы хостов (GTK3)
 License:        MIT

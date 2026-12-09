@@ -1,7 +1,7 @@
 package main
 
 // Version of RemoteAdmin
-const AppVersion = "1.17.0"
+const AppVersion = "1.18.0"
 
 const AppName = "RemoteAdmin"
 const AppID = "ru.remoteadmin.app"
