@@ -618,32 +618,8 @@ var navItems = []navItem{
         {"audit", "Аудит", "shield"},
 }
 
-// navColors — цвет плитки каждого раздела (сверху → снизу).
-// v1.15.0 (жалоба: «иконки мультяшно похожи, нарисовать по серьёзному»):
-// яркие «конфетные» градиенты заменены приглушёнными деловыми тонами
-// (сталь, олива, бронза) — плитки остаются различимыми, но выглядят
-// как в зрелых инструментах администратора, а не как в детских играх.
-var navColors = map[string][2]string{
-        "hosts":     {"#3e6aae", "#2f568f"}, // сталь-синий
-        "playbook":  {"#565fa0", "#464e88"}, // индиго-сланец
-        "templates": {"#8f667f", "#785468"}, // приглушённая слива
-        "chains":    {"#96793a", "#7f6831"}, // бронза
-        "sched":     {"#3a7f66", "#2e6852"}, // сосна
-        "monitor":   {"#a05555", "#88494f"}, // приглушённый кирпич
-        "plugins":   {"#7f5a3c", "#6a4a32"}, // тёмная бронза (пазл-модули)
-        "sftp":      {"#377a75", "#2b645f"}, // бирюза-сланец
-        "multiterm": {"#5c58a5", "#4b4889"}, // фиалка-сланец
-        "reports":   {"#41708f", "#35607c"}, // сталь
-        "audit":     {"#6c8040", "#5a6c35"}, // олива
-}
-
-// navColorOf возвращает пару градиентных цветов вкладки.
-func navColorOf(id string) (string, string) {
-        if c, ok := navColors[id]; ok {
-                return c[0], c[1]
-        }
-        return "#7c8cff", "#5f6ff0"
-}
+// v1.19.0: цветные плитки разделов (navColors/navColorOf) удалены —
+// иконки сайдбара монохромные, цвет несёт только активный пункт.
 
 func navIconKind(id string) string {
         for _, it := range navItems {
@@ -668,20 +644,15 @@ func buildSidebar() gtk.IWidget {
         sec.SetXAlign(0)
         sb.PackStart(sec, false, false, 0)
 
-        for i, it := range navItems {
+        for _, it := range navItems {
                 it := it
                 btn, _ := gtk.ButtonNew()
                 row := boxNew(gtk.ORIENTATION_HORIZONTAL, 8)
-                // цветная «плитка» вокруг значка — современный вид боковой панели
-                chip := boxNew(gtk.ORIENTATION_HORIZONTAL, 0)
-                // NB: GTK-класс не может содержать пробел — добавляем по одному
-                addClass(chip, "navchip")
-                addClass(chip, fmt.Sprintf("c%03d", i))
-                chip.SetSizeRequest(27, 24)
+                // v1.19.0: монохромный глиф без подложки; цвет значка задаёт
+                // refreshNavIcons (тёмно-серый, у активного раздела — акцентный)
                 img, _ := gtk.ImageNew()
-                chip.PackStart(img, true, true, 0)
+                row.PackStart(img, false, false, 0)
                 lbl := labelNew(it.label)
-                row.PackStart(chip, false, false, 0)
                 row.PackStart(lbl, false, false, 0)
                 btn.Add(row)
                 addClass(btn, "navbtn")
@@ -802,28 +773,26 @@ func (a *application) activateNav(id string) {
         }
 }
 
-// refreshNavIcons re-renders sidebar icons: глиф — БЕЛЫЙ сплошной силуэт,
-// цвет несёт плитка-чип (CSS-градиент). Активная вкладка — полный цвет
-// плитки и яркий глиф, остальные — приглушённая плитка.
+// refreshNavIcons re-renders sidebar icons: монохромные глифы (v1.19.0) —
+// неактивные разделы тёмно-серые, активный — фирменный акцентный цвет.
 func (a *application) refreshNavIcons() {
         if a == nil || a.navIcons == nil {
                 return
         }
         glibIdle(func() {
+                p, _ := paletteOf(store.State.Settings.Theme)
                 for id, img := range a.navIcons {
-                        alpha := 0.82
+                        color := p.Dim
                         if id == a.active {
-                                alpha = 1.0
+                                color = p.Accent
                         }
-                        // v1.15.0: глиф почти белый без голубого отлива — серьёзнее
-                        setIconGrad(img, navIconKind(id), "#f7faff", "#d9dfe8", alpha, 18)
+                        setIcon(img, navIconKind(id), color, 18)
                 }
                 if a.imgTheme != nil {
                         kind := "moon"
                         if isLight() {
                                 kind = "sun"
                         }
-                        p, _ := paletteOf(store.State.Settings.Theme)
                         setIcon(a.imgTheme, kind, p.Dim, 18)
                 }
         })

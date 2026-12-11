@@ -55,11 +55,11 @@ var darkPalette = palette{
 }
 
 var lightPalette = palette{
-	Bg:        "#eef0f6",
-	Side:      "#e6e9f1",
+	Bg:        "#f6f7fa",
+	Side:      "#eef0f4",
 	Panel:     "#ffffff",
-	PanelAlt:  "#eceef5",
-	Hover:     "#dde1ec",
+	PanelAlt:  "#f0f2f6",
+	Hover:     "#e3e7ee",
 	Text:      "#1c2230",
 	Dim:       "#5c6577",
 	Faint:     "#8b93a5",
@@ -342,6 +342,8 @@ func themeCSS() string {
 	var b strings.Builder
 	w := func(f string, args ...interface{}) { fmt.Fprintf(&b, f+"\n", args...) }
 
+	// v1.19.0: современная типографика — Inter/Manrope/Roboto, если есть в
+	// системе; иначе откат на Noto/DejaVu (безопасно для РЕД ОС).
 	w(`
 * { -GtkTextView-error-underline-color: %s; outline-width: 0; -GtkToolButton-icon-spacing: 4; }
 window { background-color: %s; color: %s; border-radius: 14px; }
@@ -349,18 +351,20 @@ dialog, messagedialog { background-color: %s; color: %s; border-radius: 13px; }
 dialog .titlebar, messagedialog .titlebar { background-color: %s; color: %s; border: none; }
 
 decoration { border-radius: 14px; box-shadow: 0 16px 52px 6px %s; background-color: transparent; }
+
+window, dialog, messagedialog, menu, popover, tooltip { font-family: "Inter", "Manrope", "Roboto", "SF Pro Text", "Noto Sans", "DejaVu Sans", sans-serif; }
 `, p.Danger, bg, p.Text, bg, p.Text, side, p.Text, p.Shadow)
 
 	// ---- header ----
 	w(`
 .radrag { background-color: transparent; }
 .raheader { background-color: %s; border-radius: 14px 14px 0 0; padding: 8px 12px 7px 12px; }
-.raheader label.title { font-size: 14px; font-weight: 700; color: %s; }
+.raheader label.title { font-size: 14px; font-weight: 600; color: %s; }
 .raheader label.subtitle { color: %s; font-size: 10px; font-weight: 600; padding-top: 2px; }
 .raheader button { background-color: transparent; background-image: none; border-color: transparent; padding: 4px 8px; }
 .raheader button:hover { background-color: %s; }
-.logochip { background-image: linear-gradient(to bottom right, %s, %s); color: #ffffff; border-radius: 7px; font-weight: 800; font-size: 11px; padding: 3px 7px; text-shadow: none; }
-.verchip { background-color: %s; color: %s; border-radius: 6px; padding: 1px 7px; font-size: 10px; font-weight: 700; border: 1px solid %s; }
+.logochip { background-image: linear-gradient(to bottom right, %s, %s); color: #ffffff; border-radius: 7px; font-weight: 700; font-size: 11px; padding: 3px 7px; text-shadow: none; }
+.verchip { background-color: %s; color: %s; border-radius: 6px; padding: 1px 7px; font-size: 10px; font-weight: 600; border: 1px solid %s; }
 `, side, p.Text, p.Dim, p.Hover, p.Accent, p.AccentDim, panelAlt, p.Dim, p.Border)
 
 	// ---- traffic lights ----
@@ -375,40 +379,26 @@ decoration { border-radius: 14px; box-shadow: 0 16px 52px 6px %s; background-col
 `)
 
 	// ---- sidebar ----
-	// v1.12.0: кнопки «Управления» слева перерисованы — крупные пилюли
-	// с цветными чипами-иконками, мягкая подсветка при наведении и
-	// акцентная «активная» строка с рамкой
+	// v1.19.0 (жалоба: «радуга» цветных плиток — визуальный шум, глазу
+	// не за что зацепиться): цветные подложки-чипы убраны совсем. Значки —
+	// монохромные тёмно-серые глифы единого линейного веса; активный пункт
+	// получает светло-серую полупрозрачную строку и акцентный цвет иконки.
 	w(`
 .raside { background-color: %s; padding: 2px 8px 8px 8px; }
 .raside separator { background-color: %s; min-height: 1px; }
-.navsec { color: %s; font-size: 9px; font-weight: 700; padding: 8px 10px 4px 10px; letter-spacing: 1.6px; }
-.navbtn { background-image: none; background-color: transparent; color: %s; border: 1px solid transparent; border-radius: 12px; padding: 5px 8px; margin: 2px 3px; box-shadow: none; transition: all 140ms ease; }
+.navsec { color: %s; font-size: 9px; font-weight: 600; padding: 8px 10px 4px 10px; letter-spacing: 1.6px; }
+.navbtn { background-image: none; background-color: transparent; color: %s; border: 1px solid transparent; border-radius: 10px; padding: 5px 8px; margin: 2px 3px; box-shadow: none; transition: all 140ms ease; }
+.navbtn image { padding: 0; }
 .navbtn:hover { background-image: none; background-color: %s; color: %s; border-color: %s; }
 .navbtn:active { background-color: %s; }
 .navbtn label { font-size: 12px; font-weight: 600; color: %s; padding-left: 4px; }
 .navbtn:hover label { color: %s; }
-.navbtn-active { background-image: linear-gradient(to right, %s, %s); background-color: %s; border-color: %s; }
+.navbtn-active { background-image: none; background-color: %s; border-color: %s; }
 .navbtn-active:hover { background-color: %s; border-color: %s; }
-.navbtn-active label { font-weight: 700; color: %s; }
-.navchip { border-radius: 9px; padding: 0; margin: 0; min-width: 30px; min-height: 26px; }
-.navchip image { padding: 0; }
+.navbtn-active label { font-weight: 600; color: %s; }
 `, side, p.Border, p.Faint, p.Dim,
 		a(p.Text, 0.06), p.Text, a(p.Text, 0.10), a(p.Text, 0.10), p.Dim, p.Text,
-		a(p.Accent, 0.16), a(p.Accent, 0.05), a(p.Accent, 0.10), a(p.Accent, 0.38),
-		a(p.Accent, 0.20), a(p.Accent, 0.45), p.Text)
-
-	// цветные плитки-чипы значков: насыщенный градиент раздела + белый
-	// глиф внутри — иконки читаются мгновенно (стиль macOS Settings)
-	// NB: без box-shadow — GTK3 CSS его не знает и отбрасывает всё правило
-	for i, it := range navItems {
-		c1, c2 := navColorOf(it.id)
-		w(".navchip.c%03d { background-image: linear-gradient(135deg, %s, %s); background-color: %s; border: 1px solid %s; }",
-			i, a(c1, 0.92), a(c2, 0.92), a(c1, 0.92), a(c2, 0.40))
-		w(".navbtn:hover .navchip.c%03d { background-image: linear-gradient(135deg, %s, %s); }",
-			i, a(c1, 1.0), a(c2, 1.0))
-		w(".navbtn-active .navchip.c%03d { background-image: linear-gradient(135deg, %s, %s); border-color: %s; }",
-			i, a(c1, 1.0), a(c2, 1.0), a(c2, 0.60))
-	}
+		a(p.Text, 0.07), a(p.Text, 0.12), a(p.Text, 0.09), a(p.Text, 0.16), p.Text)
 
 	// v1.15.0: почта разработчика в «О программе» — аккуратная ссылка
 	// без системного значка-звенья
@@ -430,12 +420,13 @@ decoration { border-radius: 14px; box-shadow: 0 16px 52px 6px %s; background-col
 	w(`
 .rabody { background-color: transparent; padding: 10px; }
 .racard { background-color: %s; border-radius: 12px; border: 1px solid %s; padding: 12px; }
-.ratitle { color: %s; font-weight: 700; font-size: 12px; }
+.ratitle { color: %s; font-weight: 600; font-size: 12px; }
 .radim { color: %s; }
 .ramuted { color: %s; font-size: 11px; }
+.rahint { color: %s; font-size: 12px; font-weight: 500; padding-top: 2px; }
 frame > border { border: none; }
-frame > label { color: %s; font-weight: 700; font-size: 11px; padding: 0 4px; }
-`, panel, p.Border, p.Text, p.Dim, p.Dim, p.Dim)
+frame > label { color: %s; font-weight: 600; font-size: 11px; padding: 0 4px; }
+`, panel, p.Border, p.Text, p.Dim, p.Dim, a(p.Text, 0.72), p.Dim)
 
 	// ---- terminal cells (мульти-терминал) ----
 	// фон ячейки темнее панели — как в настоящем терминале, вывод читается
@@ -446,14 +437,14 @@ frame > label { color: %s; font-weight: 700; font-size: 11px; padding: 0 4px; }
 	w(`
 .termcell { background-color: %s; border-radius: 10px; border: 1px solid %s; padding: 6px 8px; }
 .termcell:hover { border-color: #7c8cff; }
-.termhead { font-size: 11px; font-weight: 700; padding: 0 2px 3px 2px; }
+.termhead { font-size: 11px; font-weight: 600; padding: 0 2px 3px 2px; }
 .termcell textview, .termcell textview text { background-color: %s; color: %s; border-radius: 8px; }
 .termcell checkbutton label { font-size: 10px; color: %s; }
 .termclose { padding: 0 6px; margin-left: 4px; font-size: 11px; }
 .termclose:hover { background-color: %s; }
 .broadcast { background-color: %s; border: 1px solid %s; border-radius: 11px; padding: 6px 8px; }
 .broadcast entry { font-size: 13px; font-weight: 600; border-color: %s; }
-.broadcast label { color: %s; font-weight: 700; font-size: 12px; }
+.broadcast label { color: %s; font-weight: 600; font-size: 12px; }
 `, panel, p.Border, termBg, termTx, p.Dim, a(p.Danger, 0.25),
 		a(p.Accent, 0.10), a(p.Accent, 0.45), a(p.Accent, 0.55), p.Text)
 
@@ -470,27 +461,35 @@ treeview.monrow { font-size: 12px; }
 `)
 
 	// ---- buttons ----
+	// v1.19.0: единое скругление 8px для всех интерактивных элементов;
+	// иерархия Primary («Запустить», сплошная акцентная заливка) /
+	// Secondary (светлый фон, тонкая рамка) / Ghost (flat — без рамки и
+	// заливки, только текст); неактивная кнопка — серая, а не бледно-акцентная.
 	w(`
-button { background-image: none; background-color: %s; color: %s; border-radius: 10px; padding: 6px 10px; border: 1px solid %s; text-shadow: none; box-shadow: none; min-height: 18px; font-weight: 600; transition: all 120ms ease; }
+button { background-image: none; background-color: %s; color: %s; border-radius: 8px; padding: 6px 10px; border: 1px solid %s; text-shadow: none; box-shadow: none; min-height: 18px; font-weight: 600; transition: all 120ms ease; }
 button:hover { background-image: none; background-color: %s; border-color: %s; }
 button:active { background-image: none; background-color: %s; }
-button:disabled { opacity: 0.40; }
-button.suggested { background-image: linear-gradient(to bottom, %s, %s); background-color: %s; color: %s; border-color: %s; font-weight: 700; box-shadow: 0 2px 8px %s; }
-button.suggested:hover { background-image: linear-gradient(to bottom, %s, %s); }
-button.suggested:active { background-image: none; background-color: %s; }
+button:disabled { background-image: none; background-color: %s; color: %s; border-color: %s; opacity: 1; }
+button.suggested { background-image: none; background-color: %s; color: %s; border-color: %s; font-weight: 600; }
+button.suggested:hover { background-color: %s; }
+button.suggested:active { background-color: %s; }
+button.suggested:disabled { background-image: none; background-color: %s; color: %s; border-color: %s; }
 button.danger { background-image: none; background-color: %s; color: %s; border-color: %s; font-weight: 600; }
 button.danger:hover { background-color: %s; }
 button.destructive { background-image: none; background-color: transparent; color: %s; border-color: %s; font-weight: 600; padding: 5px 10px; }
 button.destructive:hover { background-image: none; background-color: %s; color: %s; border-color: %s; }
-button.flat { background-image: none; background-color: transparent; border-color: transparent; }
+button.flat { background-image: none; background-color: transparent; border-color: transparent; color: %s; }
 button.flat:hover { background-image: none; background-color: %s; }
+button.flat:disabled { background-image: none; background-color: transparent; }
 `, panelAlt, p.Text, p.Border, p.Hover, a(p.Accent, 0.45), a(p.Accent, 0.20),
-		p.Accent, p.AccentDim, p.Accent, p.OnAccent, p.AccentDim, a(p.Accent, 0.35),
-		a(p.Accent, 0.85), p.AccentDim, p.AccentDim,
+		a(p.Text, 0.10), p.Faint, p.Border,
+		p.Accent, p.OnAccent, p.AccentDim,
+		p.AccentDim, a(p.AccentDim, 0.88),
+		a(p.Text, 0.10), p.Faint, p.Border,
 		a(p.Danger, 0.12), p.Danger, a(p.Danger, 0.35), a(p.Danger, 0.20),
 		p.Danger, a(p.Danger, 0.45),
 		a(p.Danger, 0.12), p.Danger, a(p.Danger, 0.45),
-		p.Hover)
+		p.Text, p.Hover)
 
 	// ---- v1.13.0: единые компактные кнопки (Действия/Шаблоны/Цепочки) ----
 	// жалоба v1.12.0: кнопки растягивались при увеличении окна и были
@@ -502,19 +501,25 @@ button.flat:hover { background-image: none; background-color: %s; }
 `)
 
 	// ---- inputs ----
+	// v1.19.0: легкие поля (тонкая рамка); при фокусе — акцентная рамка и
+	// мягкое «свечение» (outline-ring). Степпер (например «Параллельно
+	// хостов») — компактный: кнопки −/+ внутри поля справа, тонкие линии.
 	w(`
-entry { background-image: none; background-color: %s; color: %s; border-radius: 9px; padding: 5px 10px; border: 1px solid %s; caret-color: %s; box-shadow: none; }
+entry { background-image: none; background-color: %s; color: %s; border-radius: 8px; padding: 5px 10px; border: 1px solid %s; caret-color: %s; box-shadow: none; }
 entry:focus { border-color: %s; }
+entry:focus { outline-color: %s; outline-style: solid; outline-width: 2px; outline-offset: -2px; }
 entry image { color: %s; min-width: 16px; }
-textview text { background-image: none; background-color: %s; color: %s; caret-color: %s; border-radius: 9px; }
-textview { background-color: transparent; border-radius: 9px; }
-spinbutton { background-image: none; background-color: %s; color: %s; border-radius: 9px; border: 1px solid %s; padding: 2px; }
-spinbutton entry { background-color: transparent; border: none; }
-spinbutton button { padding: 1px 6px; min-height: 12px; }
+textview text { background-image: none; background-color: %s; color: %s; caret-color: %s; border-radius: 8px; }
+textview { background-color: transparent; border-radius: 8px; }
+spinbutton { background-image: none; background-color: %s; color: %s; border-radius: 8px; border: 1px solid %s; padding: 1px; }
+spinbutton entry { background-color: transparent; border: none; padding: 3px 8px; min-width: 34px; }
+spinbutton button { padding: 0 7px; min-height: 16px; min-width: 20px; margin: 0; border-radius: 0; border: none; border-left: 1px solid %s; background-image: none; background-color: transparent; }
+spinbutton button:hover { background-color: %s; }
 searchbar entry { background-color: %s; }
-`, panelAlt, p.Text, p.Border, p.Accent, a(p.Accent, 0.65), p.Dim,
+`, panelAlt, p.Text, p.Border, p.Accent, p.Accent, a(p.Accent, 0.30), p.Dim,
 		panelAlt, p.Text, p.Accent,
-		panelAlt, p.Text, p.Border, panelAlt)
+		panelAlt, p.Text, p.Border,
+		p.Border, p.Hover, panelAlt)
 
 	// ---- combobox / menu / popover ----
 	w(`
@@ -522,7 +527,7 @@ combobox button { background-image: none; background-color: %s; color: %s; borde
 combobox button:hover { background-color: %s; }
 combobox arrow { color: %s; min-width: 14px; }
 menu { background-color: %s; border-radius: 11px; border: 1px solid %s; padding: 4px; }
-menuitem { color: %s; padding: 5px 12px; border-radius: 7px; font-size: 12px; }
+menuitem { color: %s; padding: 5px 12px; border-radius: 8px; font-size: 12px; }
 menuitem:hover { background-color: %s; }
 popover { background-color: %s; border-radius: 11px; border: 1px solid %s; }
 popover list { background-color: transparent; }
@@ -533,7 +538,7 @@ popover list { background-color: transparent; }
 	w(`
 treeview { background-image: none; background-color: transparent; color: %s; }
 treeview:selected { background-color: %s; color: %s; }
-treeview header button { background-image: none; background-color: transparent; color: %s; border: none; border-radius: 0; font-size: 10px; font-weight: 700; padding: 2px 4px; }
+treeview header button { background-image: none; background-color: transparent; color: %s; border: none; border-radius: 0; font-size: 10px; font-weight: 600; padding: 2px 4px; }
 .rpdetail, .rpdetail text { background-color: %s; }
 `, p.Text, a(p.Accent, 0.24), p.Text, p.Faint, panel)
 

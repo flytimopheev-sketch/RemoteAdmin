@@ -296,7 +296,7 @@ func newPlaybookUI() *PlaybookUI {
         u.runHint = labelNew("")
         u.runHint.SetXAlign(0)
         u.runHint.SetLineWrap(true)
-        addClass(u.runHint, "ramuted")
+        addClass(u.runHint, "rahint")
         metaBox.PackStart(u.runHint, false, false, 0)
 
         // настройки выполнения всего запуска (v1.9.0)
@@ -331,10 +331,12 @@ func newPlaybookUI() *PlaybookUI {
         setRow2 := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
         btnVars := buttonNew("Переменные…")
         addClass(btnVars, "actbtn")
+        addClass(btnVars, "flat") // v1.19.0: ghost-кнопка
         btnVars.SetTooltipText("Переменные {{ var }}: глобальные и для конкретных хостов")
         btnVars.Connect("clicked", func() { showPlaybookVarsDialog() })
         btnSecrets := buttonNew("🔐 Секреты…")
         addClass(btnSecrets, "actbtn")
+        addClass(btnSecrets, "flat") // v1.19.0: ghost-кнопка
         btnSecrets.SetTooltipText("Менеджер секретов: пароли/токены хранятся зашифрованными\nи подставляются по ссылке {{ secret:имя }}")
         btnSecrets.Connect("clicked", func() { showSecretsManager() })
         btnTpl := buttonNew("Сохранить как шаблон")
