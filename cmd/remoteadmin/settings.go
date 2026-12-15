@@ -1,7 +1,8 @@
 package main
 
 import (
-	"encoding/base64"
+	crand "crypto/rand"
+	base64std "encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,14 +13,16 @@ import (
 	"github.com/gotk3/gotk3/gtk"
 )
 
-var base64Std = base64.StdEncoding
+var base64Std = base64std.StdEncoding
 
 // (autotest hooks live in dialogs.go: registerModal/unregisterModal)
 
-// showSettingsDialog — all app settings with live theme preview.
-// NB: содержимое обязательно внутри ScrolledWindow — раньше секции
-// упаковывались прямо в контентную область, диалог «вытягивался» и
-// нижние настройки (known_hosts) оставались за пределами экрана.
+// showSettingsDialog — все настройки программы, разделённые по ГРУППАМ
+// (v1.21.0, просьба: «в настройках сделать разделение по группам, а то все
+// в куче»). Слева — список разделов (GtkStackSidebar), справа — содержимое
+// выбранной группы: Внешний вид, SSH и выполнение, Мониторинг, Webhook и
+// e-mail, REST API и localhost, Безопасность. Каждая группа прокручивается
+// независимо, ничего не уходит за пределы экрана.
 func showSettingsDialog() {
 	s := store.State.Settings
 	d, err := gtk.DialogNewWithButtons(
@@ -33,19 +36,39 @@ func showSettingsDialog() {
 	defer d.Destroy()
 	defer unregisterModal()
 	registerModal(d)
-	d.SetDefaultSize(540, 520)
+	d.SetDefaultSize(800, 560)
 
-	inner := boxNew(gtk.ORIENTATION_VERTICAL, 2)
-	inner.SetMarginStart(12)
-	inner.SetMarginEnd(12)
-	inner.SetMarginTop(8)
-	inner.SetMarginBottom(4)
+	hbox := boxNew(gtk.ORIENTATION_HORIZONTAL, 0)
+
+	sidebar, serr := gtk.StackSidebarNew()
+	if serr != nil {
+		return
+	}
+	sidebar.SetSizeRequest(180, -1)
+	hbox.PackStart(sidebar, false, false, 0)
+
+	vsep, _ := gtk.SeparatorNew(gtk.ORIENTATION_VERTICAL)
+	hbox.PackStart(vsep, false, false, 0)
+
+	stack, stkerr := gtk.StackNew()
+	if stkerr != nil {
+		return
+	}
+	stack.SetTransitionType(gtk.STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT)
+	sidebar.SetStack(stack)
+	hbox.PackStart(stack, true, true, 0)
+
+	// ---------- страница: Внешний вид ----------
+	look := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	look.SetMarginStart(12)
+	look.SetMarginEnd(12)
+	look.SetMarginTop(8)
+	look.SetMarginBottom(8)
 
 	grid := mkGrid()
 	row := 0
 
-	// appearance
-	addSection(inner, "Внешний вид")
+	addSection(look, "Тема и прозрачность")
 	themeC, _ := gtk.ComboBoxTextNew()
 	themeActive := 0
 	for i, t := range themeList {
@@ -62,7 +85,6 @@ func showSettingsDialog() {
 	opLabel := labelNew(fmt.Sprintf("Прозрачность: %.0f%%", s.Opacity*100))
 	scale, _ := gtk.ScaleNewWithRange(gtk.ORIENTATION_HORIZONTAL, 40, 100, 1)
 	scale.SetValue(s.Opacity * 100)
-
 	scale.Connect("value-changed", func() {
 		opLabel.SetText(fmt.Sprintf("Прозрачность: %.0f%%", scale.GetValue()))
 	})
@@ -71,12 +93,18 @@ func showSettingsDialog() {
 	row++
 	grid.attach(opLabel, 1, row, 1, 1)
 	row++
-	inner.PackStart(grid.w, false, false, 4)
+	look.PackStart(grid.w, false, false, 4)
 
-	// ssh
+	// ---------- страница: SSH и выполнение ----------
+	sshPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	sshPage.SetMarginStart(12)
+	sshPage.SetMarginEnd(12)
+	sshPage.SetMarginTop(8)
+	sshPage.SetMarginBottom(8)
+
 	grid2 := mkGrid()
 	row2 := 0
-	addSection(inner, "SSH и выполнение")
+	addSection(sshPage, "Подключение и выполнение команд")
 	connSpin := spinBox(float64(s.ConnectTimeout), 1, 600)
 	execSpin := spinBox(float64(s.ExecTimeout), 1, 86400)
 	parSpin := spinBox(float64(maxInt(s.MaxParallel, 1)), 1, 128)
@@ -121,12 +149,18 @@ func showSettingsDialog() {
 	grid2.attach(labelNew("Массовое изменение от N хостов (0 — выкл.):"), 0, row2, 1, 1)
 	grid2.attach(massSpin, 1, row2, 1, 1)
 	row2++
-	inner.PackStart(grid2.w, false, false, 4)
+	sshPage.PackStart(grid2.w, false, false, 4)
 
-	// monitoring & notifications
+	// ---------- страница: Мониторинг ----------
+	monPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	monPage.SetMarginStart(12)
+	monPage.SetMarginEnd(12)
+	monPage.SetMarginTop(8)
+	monPage.SetMarginBottom(8)
+
 	grid3 := mkGrid()
 	row3 := 0
-	addSection(inner, "Мониторинг и уведомления")
+	addSection(monPage, "Мониторинг и уведомления рабочего стола")
 	monSpin := spinBox(float64(maxInt(s.MonitorInterval, 1)), 1, 3600)
 	grid3.attach(labelNew("Интервал опроса, с:"), 0, row3, 1, 1)
 	grid3.attach(monSpin, 1, row3, 1, 1)
@@ -135,15 +169,21 @@ func showSettingsDialog() {
 	notC.SetActive(s.Notifications)
 	grid3.attach(notC, 1, row3, 1, 1)
 	row3++
-	inner.PackStart(grid3.w, false, false, 4)
+	monPage.PackStart(grid3.w, false, false, 4)
 
-	// webhook + email
-	addSection(inner, "Webhook и e-mail о результатах задач")
+	// ---------- страница: Webhook и e-mail ----------
+	mailPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	mailPage.SetMarginStart(12)
+	mailPage.SetMarginEnd(12)
+	mailPage.SetMarginTop(8)
+	mailPage.SetMarginBottom(8)
+
+	addSection(mailPage, "Webhook и e-mail о результатах задач")
 	weLbl := labelNew("После каждой групповой задачи отправляется событие\n(JSON) на webhook и/или письмо через SMTP.")
 	wsc, _ := weLbl.GetStyleContext()
 	wsc.AddClass("ramuted")
 	weLbl.SetXAlign(0)
-	inner.PackStart(weLbl, false, false, 0)
+	mailPage.PackStart(weLbl, false, false, 0)
 	grid4 := mkGrid()
 	row4 := 0
 	eHook := entryNew("https://example.com/hook или https://hooks.slack.com/services/…")
@@ -210,6 +250,10 @@ func showSettingsDialog() {
 	// поменялся) — поле остаётся ПУСТЫМ (а не с шифротекстом), а в
 	// журнале появляется предупреждение; пользователь вводит пароль
 	// заново и «Применить» — пароль сохраняется новым шифрованием.
+	// v1.21.0: починено СОХРАНЕНИЕ пароля — раньше он записывался через
+	// SetEmailPass, а следом store.State.Settings перезаписывался старой
+	// копией из момента открытия диалога: пароль «сбрасывался» после
+	// перезапуска (тест-отправка при этом работала — шла из полей).
 	ePass.SetText(store.EmailPass())
 	ePass.SetTooltipText("«Пароль приложения» почты (Mail.ru/Yandex: в настройках почты → Пароли приложений).\nЕсли поле пусто, а пароль раньше был — он не расшифровался (изменился ключ машины): введите заново и «Применить».")
 	grid4.attach(labelNew("Пароль SMTP:"), 0, row4, 1, 1)
@@ -273,16 +317,16 @@ func showSettingsDialog() {
 	row4++
 	grid4.attach(testStatus, 1, row4, 1, 1)
 	row4++
-	inner.PackStart(grid4.w, false, false, 4)
+	mailPage.PackStart(grid4.w, false, false, 4)
 
 	// v1.16.0: события для e-mail — какие задачи шлют письма
-	addSection(inner, "События для e-mail (v1.16.0)")
+	addSection(mailPage, "События для e-mail (какие задачи шлют письма)")
 	evLbl := labelNew("Выберите, при каких событиях отправлять письма на адрес выше.\nВ письме — логотип программы, цветной статус и таблица результатов;\nв теме письма — задача, хосты и время.")
 	evsc, _ := evLbl.GetStyleContext()
 	evsc.AddClass("ramuted")
 	evLbl.SetXAlign(0)
 	evLbl.SetLineWrap(true)
-	inner.PackStart(evLbl, false, false, 0)
+	mailPage.PackStart(evLbl, false, false, 0)
 	grid5 := mkGrid()
 	row5 := 0
 	mkEvC := func(label, tip string, val bool) *gtk.CheckButton {
@@ -331,7 +375,7 @@ func showSettingsDialog() {
 	grid5.attach(htmlC, 1, row5, 1, 1)
 	row5++
 	btnTestStyled := buttonNew("Проверить e-mail (с логотипом)")
-	btnTestStyled.SetTooltipText("Отправить демонстрационное письмо в новом оформлении:\nлоготип, статус, таблица результатов.\nv1.18.0: используются значения из полей выше (без «Применить»)")
+	btnTestStyled.SetTooltipText("Отправить демонстрационное письмо в новом оформлении:\nлоготип, статус, таблица результатов.\nИспользуются значения из полей выше (без «Применить»)")
 	btnTestStyled.Connect("clicked", func() {
 		// v1.18.0: живые значения полей диалога, а не сохранённые —
 		// раньше тест шёл с паролем из хранилища и падал
@@ -366,16 +410,22 @@ func showSettingsDialog() {
 	grid5.attach(labelNew(""), 0, row5, 1, 1)
 	grid5.attach(btnTestStyled, 1, row5, 1, 1)
 	row5++
-	inner.PackStart(grid5.w, false, false, 4)
+	mailPage.PackStart(grid5.w, false, false, 4)
 
-	// v1.16.0: REST API — мониторинг и журнал в браузере
-	addSection(inner, "REST API (мониторинг и журнал в браузере)")
-	apiLbl := labelNew("Локальный веб-сервер: страница мониторинга и журнал открываются браузером\nпо адресу http://127.0.0.1:ПОРТ/ (JSON: /api/status, /api/hosts, /api/monitor, /api/journal).\nРаботает и в фоне (--scheduler-daemon). По умолчанию слушает только 127.0.0.1.")
+	// ---------- страница: REST API и localhost ----------
+	apiPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	apiPage.SetMarginStart(12)
+	apiPage.SetMarginEnd(12)
+	apiPage.SetMarginTop(8)
+	apiPage.SetMarginBottom(8)
+
+	addSection(apiPage, "REST API — мониторинг и журнал в браузере")
+	apiLbl := labelNew("Локальный веб-сервер: страница мониторинга и журнал открываются браузером\nпо адресу http://127.0.0.1:ПОРТ/ (JSON: /api/status, /api/hosts, /api/monitor, /api/journal).\nПо умолчанию слушает только 127.0.0.1.")
 	apisc, _ := apiLbl.GetStyleContext()
 	apisc.AddClass("ramuted")
 	apiLbl.SetXAlign(0)
 	apiLbl.SetLineWrap(true)
-	inner.PackStart(apiLbl, false, false, 0)
+	apiPage.PackStart(apiLbl, false, false, 0)
 	grid6 := mkGrid()
 	row6 := 0
 	apiC, _ := gtk.CheckButtonNewWithLabel("Включить REST API")
@@ -402,11 +452,43 @@ func showSettingsDialog() {
 	row6++
 	// v1.20.0: токен доступа — при привязке не на 127.0.0.1 API без токена
 	// отклоняет запросы (инвентарь/журнал/аудит раньше были открыты всей сети)
+	// v1.21.0: токен можно СГЕНЕРИРОВАТЬ кнопкой (просьба: «откуда мне взять
+	// токен для REST API, или сгенерировать?»)
 	apiTokE := entryNew("")
 	apiTokE.SetText(s.APIToken)
 	apiTokE.SetTooltipText("Токен доступа к REST API. ОБЯЗАТЕЛЕН при привязке не на 127.0.0.1:\nклиенты передают его через заголовок X-API-Token, ?token= или Authorization: Bearer.\nТот же токен можно задать переменной окружения RA_API_TOKEN.")
+	btnTokGen := buttonNew("Сгенерировать")
+	btnTokGen.SetTooltipText("Создать новый случайный токен (128 бит) прямо здесь —\nникуда ходить не нужно, ни на каких сайтах получать не надо")
+	btnTokGen.Connect("clicked", func() {
+		tok, err := generateAPIToken()
+		if err != nil {
+			errDialog(app.window, "Не удалось сгенерировать токен: "+err.Error())
+			return
+		}
+		apiTokE.SetText(tok)
+		logf("ok", "🔑 Сгенерирован новый токен REST API (не забудьте «Применить»)")
+	})
+	btnTokHelp := buttonNew("Как это работает?")
+	btnTokHelp.SetTooltipText("Подробное объяснение: зачем нужен токен и как его использовать")
+	btnTokHelp.Connect("clicked", func() {
+		infoDialog(app.window, "Токен — это «пароль» для доступа к REST API из сети.\n\n"+
+			"Когда он нужен: только если «Слушать на» = 0.0.0.0 (доступ с других машин).\n"+
+			"При привязке 127.0.0.1 страница открывается без токена.\n\n"+
+			"Откуда взять: нажмите «Сгенерировать» — программа сама создаст\n"+
+			"случайный токен (128 бит, как ключи в облаках). Никаких сторонних\n"+
+			"сервисов не требуется — токен живёт только в ваших настройках.\n\n"+
+			"Как использовать с другой машины:\n"+
+			"  curl -H \"X-API-Token: ВАШ_ТОКЕН\" http://АДРЕС:ПОРТ/api/hosts\n"+
+			"или ?token=ВАШ_ТОКЕН в адресе, или Authorization: Bearer ВАШ_ТОКЕН.\n\n"+
+			"Клиенты (Grafana, Zabbix, свои скрипты) передают токен в заголовке.\n"+
+			"Если задан токен, он же работает как переменная окружения RA_API_TOKEN.")
+	})
+	tokRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
+	tokRow.PackStart(apiTokE, true, true, 0)
+	tokRow.PackStart(btnTokGen, false, false, 0)
+	tokRow.PackStart(btnTokHelp, false, false, 0)
 	grid6.attach(labelNew("Токен:"), 0, row6, 1, 1)
-	grid6.attach(apiTokE, 1, row6, 1, 1)
+	grid6.attach(tokRow, 1, row6, 1, 1)
 	row6++
 	apiBtnRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
 	apiOpenBtn := buttonNew("Открыть в браузере")
@@ -421,16 +503,53 @@ func showSettingsDialog() {
 	grid6.attach(labelNew(""), 0, row6, 1, 1)
 	grid6.attach(apiBtnRow, 1, row6, 1, 1)
 	row6++
-	inner.PackStart(grid6.w, false, false, 4)
+
+	// v1.21.0: localhost после закрытия окна (просьба: «при закрытии программы
+	// localhost не открывается») — фоновый процесс продолжает отдавать дашборд
+	addSection(apiPage, "localhost после закрытия программы")
+	kaC, _ := gtk.CheckButtonNewWithLabel("Держать localhost работающим после закрытия окна")
+	kaC.SetActive(s.DashKeepAlive)
+	kaC.SetTooltipText("При закрытии программы запускается лёгкий фоновый процесс, который\nпродолжает отдавать дашборд (мониторинг/журнал) на http://127.0.0.1:ПОРТ/.\nПри повторном запуске GUI фоновый процесс останавливается автоматически.\n\nНе работает при включённом мастер-пароле (фоновый процесс не может\nрасшифровать хранилище без пароля). Расписания в фоне НЕ запускаются.")
+	apiPage.PackStart(kaC, false, false, 2)
+
+	// v1.21.0: что показывать на localhost-дашборде (просьба: «в настройках
+	// программы можно было выбрать что в localhost показывать»)
+	addSection(apiPage, "Что показывать на localhost-дашборде")
+	dashHint := labelNew("Отметьте разделы современного дашборда — они будут видны\nв браузере на http://127.0.0.1:ПОРТ/.")
+	dhsc, _ := dashHint.GetStyleContext()
+	dhsc.AddClass("ramuted")
+	dashHint.SetXAlign(0)
+	dashHint.SetLineWrap(true)
+	apiPage.PackStart(dashHint, false, false, 0)
+	dashOv, dashHs, dashJr, dashAu := dashSections()
+	dashOvC, _ := gtk.CheckButtonNewWithLabel("Обзор — плитки: хостов, онлайн, средние CPU/RAM, максимальный диск")
+	dashOvC.SetActive(dashOv)
+	dashHostsC, _ := gtk.CheckButtonNewWithLabel("Хосты — таблица мониторинга (CPU/RAM/диск, ядро, аптайм)")
+	dashHostsC.SetActive(dashHs)
+	dashJrC, _ := gtk.CheckButtonNewWithLabel("Журнал — последние события программы")
+	dashJrC.SetActive(dashJr)
+	dashAuC, _ := gtk.CheckButtonNewWithLabel("Аудит — кто, когда и что запускал")
+	dashAuC.SetActive(dashAu)
+	apiPage.PackStart(dashOvC, false, false, 1)
+	apiPage.PackStart(dashHostsC, false, false, 1)
+	apiPage.PackStart(dashJrC, false, false, 1)
+	apiPage.PackStart(dashAuC, false, false, 1)
+
+	// ---------- страница: Безопасность ----------
+	secPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	secPage.SetMarginStart(12)
+	secPage.SetMarginEnd(12)
+	secPage.SetMarginTop(8)
+	secPage.SetMarginBottom(8)
 
 	// мастер-пароль
-	addSection(inner, "Шифрование хранилища (state.json)")
+	addSection(secPage, "Шифрование хранилища (state.json)")
 	mpLbl := labelNew(masterStatusText())
 	msc, _ := mpLbl.GetStyleContext()
 	msc.AddClass("ramuted")
 	mpLbl.SetXAlign(0)
 	mpLbl.SetLineWrap(true)
-	inner.PackStart(mpLbl, false, false, 0)
+	secPage.PackStart(mpLbl, false, false, 0)
 	mpRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
 	btnMpOn := buttonNew("Включить мастер-пароль…")
 	btnMpOn.SetTooltipText("Весь state.json шифруется AES-256-GCM ключом из пароля (scrypt); пароль спрашивается при каждом запуске")
@@ -445,15 +564,15 @@ func showSettingsDialog() {
 	})
 	mpRow.PackStart(btnMpOn, false, false, 0)
 	mpRow.PackStart(btnMpOff, false, false, 0)
-	inner.PackStart(mpRow, false, false, 2)
+	secPage.PackStart(mpRow, false, false, 2)
 
 	// known hosts manager
-	addSection(inner, "Ключи хостов (known_hosts)")
+	addSection(secPage, "Ключи хостов (known_hosts)")
 	khLabel := labelNew(knownHostsSummary())
 	khsc, _ := khLabel.GetStyleContext()
 	khsc.AddClass("ramuted")
 	khLabel.SetXAlign(0)
-	inner.PackStart(khLabel, false, false, 0)
+	secPage.PackStart(khLabel, false, false, 0)
 	khRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
 	btnKh := buttonNew("Управление ключами")
 	btnKh.Connect("clicked", func() {
@@ -472,22 +591,19 @@ func showSettingsDialog() {
 	})
 	khRow.PackStart(btnKh, false, false, 0)
 	khRow.PackStart(btnKhReset, false, false, 0)
-	inner.PackStart(khRow, false, false, 2)
+	secPage.PackStart(khRow, false, false, 2)
 
-	// прокрутка: всё содержимое внутри ScrolledWindow, диалог фиксированной
-	// высоты — низ всегда доступен, даже на маленьких экранах
-	sc, err2 := gtk.ScrolledWindowNew(nil, nil)
-	if err2 == nil && sc != nil {
-		sc.SetPolicy(gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC)
-		sc.Add(inner)
-		cbox, _ := d.GetContentArea()
-		cbox.PackStart(sc, true, true, 0)
-		cbox.ShowAll() // NB: показать контейнер вместе со ScrolledWindow
-	} else {
-		cbox, _ := d.GetContentArea()
-		cbox.PackStart(inner, true, true, 0)
-		cbox.ShowAll()
-	}
+	// ---------- регистрация страниц ----------
+	addSettingsPage(stack, "look", "Внешний вид", look)
+	addSettingsPage(stack, "ssh", "SSH и выполнение", sshPage)
+	addSettingsPage(stack, "mon", "Мониторинг", monPage)
+	addSettingsPage(stack, "mail", "Webhook и e-mail", mailPage)
+	addSettingsPage(stack, "api", "REST API и localhost", apiPage)
+	addSettingsPage(stack, "sec", "Безопасность", secPage)
+
+	cbox, _ := d.GetContentArea()
+	cbox.PackStart(hbox, true, true, 0)
+	cbox.ShowAll()
 
 	if d.Run() == gtk.RESPONSE_ACCEPT {
 		if ti := themeC.GetActive(); ti >= 0 && ti < len(themeList) {
@@ -524,9 +640,23 @@ func showSettingsDialog() {
 		s.APIPort = int(apiPortSpin.GetValue())
 		s.APIHost = strings.TrimSpace(entText(apiHostE))
 		s.APIToken = strings.TrimSpace(entText(apiTokE))
-		store.SetEmailPass(entText(ePass))
+		s.DashOverview = dashOvC.GetActive()
+		s.DashHosts = dashHostsC.GetActive()
+		s.DashJournal = dashJrC.GetActive()
+		s.DashAudit = dashAuC.GetActive()
+		s.DashSectionsSet = true
+		s.DashKeepAlive = kaC.GetActive()
+		// v1.21.0: ПОРЯДОК ИСПРАВЛЕН — сначала перезаписываем Settings
+		// значениями из диалога, и только ЗАТЕМ пароль SMTP (раньше было
+		// наоборот: свежезаписанный пароль затирался старой копией struct,
+		// и после перезапуска «пароль сбрасывался», хотя тест-отправка
+		// из полей диалога работала).
 		store.State.Settings = s
+		store.SetEmailPass(entText(ePass))
 		_ = store.Save()
+		if entText(ePass) != "" {
+			logf("ok", "🔐 Пароль SMTP сохранён (AES-256-GCM, ключ этой машины)")
+		}
 		restartRestAPI() // v1.16.0: применить параметры API (вкл/выкл, порт, адрес)
 		applyTheme(app.window)
 		// force repaint of window background
@@ -534,6 +664,29 @@ func showSettingsDialog() {
 		logf("ok", "⚙ Настройки применены (тема: %s, прозрачность %.0f%%, потоков %d)",
 			s.Theme, s.Opacity*100, s.MaxParallel)
 	}
+}
+
+// addSettingsPage — страница настроек внутри GtkStack (v1.21.0): контент
+// в собственной прокрутке, заголовок виден в sidebar слева.
+func addSettingsPage(stack *gtk.Stack, name, title string, content gtk.IWidget) {
+	sc, err := gtk.ScrolledWindowNew(nil, nil)
+	if err == nil && sc != nil {
+		sc.SetPolicy(gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC)
+		sc.Add(content)
+		stack.AddTitled(sc, name, title)
+		return
+	}
+	stack.AddTitled(content, name, title)
+}
+
+// generateAPIToken — случайный токен REST API (128 бит, base64url без
+// «=/+»: безопасно вставлять в URL и заголовки без экранирования).
+func generateAPIToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := crand.Read(b); err != nil {
+		return "", err
+	}
+	return base64std.RawURLEncoding.EncodeToString(b), nil
 }
 
 func addSection(box *gtk.Box, title string) {

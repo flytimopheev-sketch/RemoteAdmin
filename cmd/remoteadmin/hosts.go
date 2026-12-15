@@ -481,6 +481,17 @@ func newHostsUI() *HostsUI {
         mkAct(5, 1, 1, "Выключение",
                 "Аккуратное выключение выбранных хостов (shutdown -h now, с подтверждением)",
                 func() { u.powerAction("poweroff") })
+        // v1.21.0: кнопка «Принтеры» — окно system-config-printer выбранного
+        // хоста открывается на ЭТОМ компьютере (SSH X11-форвардинг, как
+        // ssh -Y). Одно нажатие вместо: ssh -Y admin@хост → «yes» → su →
+        // system-config-printer.
+        mkAct(6, 0, 2, "Принтеры",
+                "Открыть окно настройки принтеров (system-config-printer) выбранного\n"+
+                        "хоста на ЭТОМ компьютере через SSH X11-форвардинг — то же, что\n"+
+                        "ssh -Y admin@хост, su и запуск вручную, но одним нажатием.\n"+
+                        "Нужен один выбранный хост; при включённом root-режиме окно\n"+
+                        "открывается с правами root (пароль su передаётся автоматически).",
+                func() { runPrinterAction(u.selectedHosts()) })
         rightBox.PackStart(actGrid, false, false, 0)
 
         // v1.15.0: история быстрых команд ВИДНА — кнопка «История» рядом с
@@ -689,6 +700,14 @@ func (u *HostsUI) refreshGroups() {
         if u.groupStore == nil {
                 return
         }
+        // v1.21.0 (жалоба: «при переходе по другим вкладкам выделение слетает»):
+        // активная группа запоминается до очистки модели и восстанавливается
+        // после перезаливки — activateNav("hosts") вызывает refreshAll при
+        // каждом возврате на вкладку, и раньше выбор группы сбрасывался
+        prevGroup := ""
+        if g, ok := u.selectedGroup(); ok && g != "Все хосты" {
+                prevGroup = g
+        }
         u.groupStore.Clear()
         counts := store.GroupCounts()
         groups := store.Groups()
@@ -710,12 +729,21 @@ func (u *HostsUI) refreshGroups() {
                 _ = u.groupStore.Set(iter, []int{GCOL_NAME, GCOL_COUNT, GCOL_RAW},
                         []interface{}{mk, fmt.Sprintf("%d", counts[g]), g})
         }
+        if prevGroup != "" {
+                u.selectGroup(prevGroup) // выбирает строку заново (вызовет refreshHostList — идемпотентно)
+        }
 }
 
 func (u *HostsUI) refreshHostList() {
         if u.hostStore == nil {
                 return
         }
+        // v1.21.0 (жалоба: «при переходе по другим вкладкам выделение слетает,
+        // каждый раз надо выделять/выбирать хосты»): выделение хостов
+        // запоминается до очистки модели и восстанавливается после —
+        // refreshAll вызывается при каждом возврате на вкладку и из
+        // планировщика/мониторинга, и раньше все отметки сбрасывались.
+        selIPs := u.selectedHosts()
         u.hostStore.Clear()
         selGroup, hasGroup := u.selectedGroup()
         hosts := make([]HostEntry, len(store.State.Hosts))
@@ -759,6 +787,37 @@ func (u *HostsUI) refreshHostList() {
                 iter := u.hostStore.Append()
                 _ = u.hostStore.Set(iter, []int{HCOL_STATUS, HCOL_DISP, HCOL_IP, HCOL_GROUP, HCOL_COLOR, HCOL_TAGS, HCOL_FAV},
                         []interface{}{emoji, disp, h.IP, groupMk, color, tags, map[bool]string{true: "★", false: ""}[h.Fav]})
+        }
+        if len(selIPs) > 0 {
+                u.selectHostsByIP(selIPs)
+        }
+}
+
+// selectHostsByIP — программно выделить хосты по IP (пропускаются строки,
+// скрытые фильтром/группой). Используется для сохранения выделения при
+// обновлении списка (v1.21.0).
+func (u *HostsUI) selectHostsByIP(ips []string) {
+        if u.hostTree == nil || len(ips) == 0 {
+                return
+        }
+        want := make(map[string]bool, len(ips))
+        for _, ip := range ips {
+                want[ip] = true
+        }
+        sel, err := u.hostTree.GetSelection()
+        if err != nil {
+                return
+        }
+        m, ok := treeModelOf(u.hostTree)
+        if !ok {
+                return
+        }
+        iter, ok2 := m.GetIterFirst()
+        for ok2 {
+                if want[iterGetString(m, iter, HCOL_IP)] {
+                        sel.SelectIter(iter)
+                }
+                ok2 = m.IterNext(iter)
         }
 }
 

@@ -350,20 +350,28 @@ type Settings struct {
 	Notifications   bool    `json:"notifications"`
 
 	// --- REST API (v1.16.0): мониторинг/журнал в браузере на localhost ---
-	APIEnabled     bool   `json:"api_enabled,omitempty"`
-	APIPort        int    `json:"api_port,omitempty"`  // по умолчанию 8087
-	APIHost        string `json:"api_host,omitempty"`  // 127.0.0.1 (по умолчанию) или 0.0.0.0
-	APIToken       string `json:"api_token,omitempty"` // v1.20.0: токен доступа при привязке не на 127.0.0.1 (иначе API открыт всей сети)
-	WebhookURL     string `json:"webhook_url,omitempty"`
-	NotifyFailOnly bool   `json:"notify_fail_only,omitempty"`
-	EmailSMTP      string `json:"email_smtp,omitempty"`          // host:port
-	EmailSSL       bool   `json:"email_ssl,omitempty"`           // TLS сразу (порт 465)
-	EmailNoVerify  bool   `json:"email_tls_no_verify,omitempty"` // не проверять TLS-сертификат сервера (корпоративные/самоподписанные CA)
-	EmailCAFile    string `json:"email_ca_file,omitempty"`       // v1.20.0: файл корпоративного CA (PEM) — корректная замена «не проверять TLS»
-	EmailUser      string `json:"email_user,omitempty"`
-	EmailPass      string `json:"email_pass,omitempty"`
-	EmailFrom      string `json:"email_from,omitempty"`
-	EmailTo        string `json:"email_to,omitempty"`
+	APIEnabled bool   `json:"api_enabled,omitempty"`
+	APIPort    int    `json:"api_port,omitempty"`  // по умолчанию 8087
+	APIHost    string `json:"api_host,omitempty"`  // 127.0.0.1 (по умолчанию) или 0.0.0.0
+	APIToken   string `json:"api_token,omitempty"` // v1.20.0: токен доступа при привязке не на 127.0.0.1 (иначе API открыт всей сети)
+
+	// --- localhost-дашборд (v1.21.0): что показывать в браузере и работа в фоне ---
+	DashOverview    bool   `json:"dash_overview,omitempty"`     // плитки-виджеты (обзор)
+	DashHosts       bool   `json:"dash_hosts,omitempty"`        // таблица хостов
+	DashJournal     bool   `json:"dash_journal,omitempty"`      // лента журнала
+	DashAudit       bool   `json:"dash_audit,omitempty"`        // таблица аудита
+	DashSectionsSet bool   `json:"dash_sections_set,omitempty"` // false = ещё не настраивалось → стандартный набор
+	DashKeepAlive   bool   `json:"dash_keep_alive,omitempty"`   // localhost продолжает работать после закрытия окна (фоновый процесс)
+	WebhookURL      string `json:"webhook_url,omitempty"`
+	NotifyFailOnly  bool   `json:"notify_fail_only,omitempty"`
+	EmailSMTP       string `json:"email_smtp,omitempty"`          // host:port
+	EmailSSL        bool   `json:"email_ssl,omitempty"`           // TLS сразу (порт 465)
+	EmailNoVerify   bool   `json:"email_tls_no_verify,omitempty"` // не проверять TLS-сертификат сервера (корпоративные/самоподписанные CA)
+	EmailCAFile     string `json:"email_ca_file,omitempty"`       // v1.20.0: файл корпоративного CA (PEM) — корректная замена «не проверять TLS»
+	EmailUser       string `json:"email_user,omitempty"`
+	EmailPass       string `json:"email_pass,omitempty"`
+	EmailFrom       string `json:"email_from,omitempty"`
+	EmailTo         string `json:"email_to,omitempty"`
 
 	// --- e-mail события (v1.16.0): какие задачи шлют письма ---
 	EmailOnScheduler bool   `json:"email_on_scheduler,omitempty"`   // задачи планировщика (⏰)
@@ -391,6 +399,17 @@ func defaultSettings() Settings {
 		MonitorInterval: 5,
 		Notifications:   true,
 	}
+}
+
+// dashSections — какие разделы показывать на localhost-дашборде.
+// v1.21.0: если пользователь ещё не настраивал выбор (старый state.json),
+// действует стандартный набор: Обзор + Хосты + Журнал (Аудит скрыт).
+func dashSections() (overview, hosts, journal, audit bool) {
+	s := store.State.Settings
+	if !s.DashSectionsSet {
+		return true, true, true, false
+	}
+	return s.DashOverview, s.DashHosts, s.DashJournal, s.DashAudit
 }
 
 type State struct {

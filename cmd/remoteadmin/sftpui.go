@@ -996,10 +996,40 @@ func (u *SFTPUI) transfer(upload bool) {
 		total := len(pairs)
 		files, failed := 0, 0
 		var bytes int64
+		// v1.21.0 (жалоба: «внизу показана передача завершена, а сам прогресс
+		// копирования не показывает»): заранее считаем общий объём передачи
+		// и подписываемся на байтовый прогресс копирования — полоса движется
+		// в реальном времени, статус показывает объём и процент.
+		var totalBytes int64
+		for _, p := range pairs {
+			src := p[0]
+			if !upload {
+				src = p[1] // источник — удалённая сторона
+			}
+			totalBytes += transferItemSize(cl, upload, src)
+		}
+		var curName string
+		var curBase int64
+		if totalBytes > 0 {
+			cl.Progress = func(done, _ int64) {
+				base, name := curBase, curName
+				glibIdle(func() {
+					app.setProgress(int(base+done), int(totalBytes))
+					app.setStatus(fmt.Sprintf("Передача: %s — %s из %s (%d%%)",
+						name, humanSize(done), humanSize(totalBytes), int(done*100/max64(totalBytes, 1))))
+				})
+			}
+		}
 		for i, p := range pairs {
+			curName = filepath.Base(p[0])
 			glibIdle(func() {
-				app.setProgress(i, total)
-				app.setStatus(fmt.Sprintf("Передача %d/%d: %s", i+1, total, filepath.Base(p[0])))
+				if totalBytes > 0 {
+					// байтовый прогресс двигает полосу; здесь — имя текущего файла
+					app.setStatus(fmt.Sprintf("Передача %d/%d: %s", i+1, total, filepath.Base(p[0])))
+				} else {
+					app.setProgress(i, total)
+					app.setStatus(fmt.Sprintf("Передача %d/%d: %s", i+1, total, filepath.Base(p[0])))
+				}
 			})
 			var err error
 			var n int64
@@ -1008,6 +1038,7 @@ func (u *SFTPUI) transfer(upload bool) {
 			} else {
 				n, err = cl.DownloadPath(p[1], p[0])
 			}
+			curBase += n
 			if err != nil {
 				failed++
 				logf("fail", "❌ %s: %v", filepath.Base(p[0]), err)
@@ -1017,6 +1048,7 @@ func (u *SFTPUI) transfer(upload bool) {
 				logf("ok", "%s %s (%s)", map[bool]string{true: "📤", false: "📥"}[upload], filepath.Base(p[0]), humanSize(n))
 			}
 		}
+		cl.Progress = nil
 		glibIdle(func() {
 			app.setProgress(0, 0)
 			if failed > 0 {

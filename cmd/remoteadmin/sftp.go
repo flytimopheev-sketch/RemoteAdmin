@@ -34,6 +34,125 @@ type SFTPClient struct {
 	SFTP   *sftp.Client
 	IP     string
 	AsRoot bool // root-режим включён: недоступное пользователю выполняется через su
+
+	// Progress — колбэк прогресса копирования ТЕКУЩЕГО файла (v1.21.0,
+	// жалоба: «внизу показана передача завершена, а сам прогресс копирования
+	// не показывает»): done — байт передано, total — размер файла
+	// (0 = размер неизвестен, каталог). Вызывается из рабочей горутины —
+	// UI-обновления делает сам получатель (glibIdle).
+	Progress func(done, total int64)
+}
+
+// progReader — обёртка io.Reader, считающая переданные байты и дёргающая
+// колбэк прогресса (не чаще раза в 120 мс — чтобы не заваливать GTK-очередь).
+type progReader struct {
+	r    io.Reader
+	fn   func(int64)
+	n    int64
+	last time.Time
+}
+
+func (p *progReader) Read(buf []byte) (int, error) {
+	n, err := p.r.Read(buf)
+	p.n += int64(n)
+	if p.fn != nil && time.Since(p.last) >= 120*time.Millisecond {
+		p.last = time.Now()
+		p.fn(p.n)
+	}
+	return n, err
+}
+
+// progCopy — io.Copy с уведомлениями о байтах плюс финальный вызов.
+func (s *SFTPClient) progCopy(dst io.Writer, src io.Reader, total int64) (int64, error) {
+	if s == nil || s.Progress == nil {
+		return io.Copy(dst, src)
+	}
+	pr := &progReader{r: src, last: time.Now(), fn: func(n int64) {
+		s.Progress(n, total)
+	}}
+	written, err := io.Copy(dst, pr)
+	s.Progress(written, total)
+	return written, err
+}
+
+// max64 — максимум двух int64 (прогресс: защита от деления на ноль).
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// transferItemSize — размер объекта передачи для байтового прогресса
+// (best-effort: файл — stat, каталог — сумма рекурсией с ограничением
+// глубины; ошибка = 0, и прогресс вернётся к счёту по файлам).
+func transferItemSize(cl *SFTPClient, upload bool, srcPath string) int64 {
+	if upload {
+		fi, err := os.Stat(srcPath)
+		if err != nil {
+			return 0
+		}
+		if !fi.IsDir() {
+			return fi.Size()
+		}
+		return localDirSize(srcPath, 0)
+	}
+	fi, err := cl.SFTP.Stat(srcPath)
+	if err != nil {
+		return 0
+	}
+	if !fi.IsDir() {
+		return fi.Size()
+	}
+	return cl.remoteDirSize(srcPath, 0)
+}
+
+// progSizeMaxDepth — ограничение рекурсии при оценке объёма каталогов
+// (оценка — вспомогательная функция, точность не критична).
+const progSizeMaxDepth = 8
+
+func localDirSize(root string, depth int) int64 {
+	if depth > progSizeMaxDepth {
+		return 0
+	}
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	var sum int64
+	for _, e := range ents {
+		if e.IsDir() {
+			sum += localDirSize(filepath.Join(root, e.Name()), depth+1)
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			sum += fi.Size()
+		}
+	}
+	return sum
+}
+
+func (s *SFTPClient) remoteDirSize(root string, depth int) int64 {
+	if depth > progSizeMaxDepth {
+		return 0
+	}
+	ents, err := s.SFTP.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	var sum int64
+	for _, e := range ents {
+		name := e.Name()
+		if name == "." || name == ".." {
+			continue
+		}
+		if e.IsDir() {
+			sum += s.remoteDirSize(remoteJoin(root, name), depth+1)
+			continue
+		}
+		sum += e.Size()
+	}
+	return sum
 }
 
 // OpenSFTP открывает SFTP-сессию. Схема входа (v1.11.0) — как у терминалов:
@@ -297,7 +416,12 @@ func (s *SFTPClient) Upload(localPath, remotePath string) (int64, error) {
 				return 0, err
 			}
 			src.Seek(0, 0)
-			n, werr := io.Copy(tf, src)
+			total := int64(0)
+			if fi != nil {
+				total = fi.Size()
+			}
+			// v1.21.0: прогресс виден и при записи через /tmp+su
+			n, werr := s.progCopy(tf, src, total)
 			tf.Close()
 			if werr != nil {
 				_ = s.SFTP.Remove(tmp)
@@ -319,7 +443,11 @@ func (s *SFTPClient) Upload(localPath, remotePath string) (int64, error) {
 		return 0, err
 	}
 	defer dst.Close()
-	n, err := io.Copy(dst, src)
+	total := int64(0)
+	if fi != nil {
+		total = fi.Size()
+	}
+	n, err := s.progCopy(dst, src, total)
 	if err != nil {
 		return n, err
 	}
@@ -340,7 +468,12 @@ func (s *SFTPClient) Download(remotePath, localPath string) (int64, error) {
 			return 0, derr
 		}
 		defer dst.Close()
-		return io.Copy(dst, src)
+		// v1.21.0: байтовый прогресс при скачивании (размер — Stat удалённого файла)
+		total := int64(0)
+		if fi2, serr := src.Stat(); serr == nil {
+			total = fi2.Size()
+		}
+		return s.progCopy(dst, src, total)
 	}
 	// su-фолбэк: base64 → декодирование (бинарные файлы тоже ок)
 	if s.suEnabled() {
