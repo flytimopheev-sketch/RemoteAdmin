@@ -39,6 +39,10 @@ func crashRecover(where string) {
 		dump := fmt.Sprintf("[%s] panic in %s:\n%v\n\n%s\n---\n", stamp, where, r, debug.Stack())
 		crashMu.Lock()
 		_ = os.MkdirAll(filepath.Dir(crashLogFile()), 0755)
+		// v1.20.0: ротация при >1 МБ — crash.log раньше рос без ограничений
+		if fi, serr := os.Stat(crashLogFile()); serr == nil && fi.Size() > 1<<20 {
+			_ = os.Rename(crashLogFile(), crashLogFile()+".old")
+		}
 		f, err := os.OpenFile(crashLogFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err == nil {
 			_, _ = f.WriteString(dump)

@@ -30,6 +30,15 @@ jobs:
       # ложное срабатывание (Native() — документированный uintptr gotk3).
       run: go vet -unsafeptr=false ./cmd/remoteadmin
 
+    # v1.20.0: сканер уязвимостей зависимостей (CVE в x/crypto и пр.).
+    # continue-on-error: скан не должен блокировать CI на известных спорных
+    # срабатываниях, но результат виден в логе.
+    - name: Vulnerability scan (govulncheck)
+      continue-on-error: true
+      run: |
+        go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        govulncheck ./cmd/remoteadmin
+
     # v1.18.0: тесты с детектором гонок данных — особенно связка
     # «SSH-горутина → обновление UI» (кэш метрик, журнал, результаты задач).
     - name: Test (race detector)

@@ -72,8 +72,7 @@ func TestDecryptCorrupted(t *testing.T) {
 
 func TestDecMustFallback(t *testing.T) {
 	// v1.18.0: сбой расшифровки → пустая строка (не шифротекст!)
-	if got := decMust("enc:v1:bad!!!");
-		got != "" {
+	if got := decMust("enc:v1:bad!!!"); got != "" {
 		t.Fatalf("decMust(повреждённое) = %q, ожидалось \"\"", got)
 	}
 	// legacy-plaintext проходит

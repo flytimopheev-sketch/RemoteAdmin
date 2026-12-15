@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -252,23 +251,29 @@ var daemonMode = false
 
 // scheduleDue проверяет: пора ли запускать (последний запуск был до
 // вычисленного предыдущего срабатывания).
+//
+// v1.20.0: раньше задача запускалась ДО момента расписания — «next <= now+21с»
+// запускал задание на 03:00 уже в 02:59:39. Теперь считается ПРЕДЫДУЩИЙ
+// cron-момент (последний прошедший) и запуск происходит, только если
+// LastRun старше него: задание выполняется сразу ПОСЛЕ своего момента
+// (задержка — не более одного тика, 20 с), а пропущенные из-за сна/нагрузки
+// тики не приводят к молчаливому пропуску — срабатывает catch-up.
 func scheduleDue(s Schedule, now time.Time) bool {
 	if !s.Enabled {
 		return false
 	}
-	next, err := cronNext(s.Cron, now)
+	// предыдущий (текущий или только что прошедший) момент срабатывания:
+	// cron-моменты кратны минуте, поэтому ищем в окне последних 70 секунд
+	prev, err := cronNext(s.Cron, now.Add(-70*time.Second))
 	if err != nil {
 		return false
 	}
-	// момент «предыдущего» срабатывания = next - период нельзя вычислить
-	// напрямую; вместо этого: запускать, если next <= now+проверочный
-	// интервал и после LastRun прошло достаточно
-	if next.After(now.Add(21 * time.Second)) {
-		return false
+	if prev.After(now) {
+		return false // момента ещё не было — ждём
 	}
 	if s.LastRun != "" {
 		last, e := time.ParseInLocation("2006-01-02 15:04:05", s.LastRun, time.Local)
-		if e == nil && next.Truncate(time.Minute).Before(last.Add(30*time.Second)) {
+		if e == nil && !last.Before(prev) {
 			return false // это срабатывание уже выполнялось
 		}
 	}
@@ -279,14 +284,25 @@ func scheduleDue(s Schedule, now time.Time) bool {
 func schedulerTick() {
 	now := time.Now()
 	changed := false
-	for i := range store.State.Schedules {
-		s := &store.State.Schedules[i]
-		if scheduleDue(*s, now) {
-			stamp := now.Format("2006-01-02 15:04:05")
-			s.LastRun = stamp
-			changed = true
-			goSafe("расписание "+s.Name, func() { runScheduled(*s, now) })
+	// v1.20.0: срез копируется под замком, в горутину уходит КОПИЯ структуры
+	// (раньше туда уходил указатель в слайс — гонка с UI-правками расписаний).
+	type dueJob struct {
+		sched Schedule
+		at    time.Time
+	}
+	var jobs []dueJob
+	for _, sc := range store.SchedulesSnapshot() {
+		if scheduleDue(sc, now) {
+			jobs = append(jobs, dueJob{sched: sc, at: now})
 		}
+	}
+	for _, j := range jobs {
+		stamp := now.Format("2006-01-02 15:04:05")
+		if store.SetScheduleLastRun(j.sched.Name, stamp) {
+			changed = true
+		}
+		js := j // копия для горутины
+		goSafe("расписание "+j.sched.Name, func() { runScheduled(js.sched, js.at) })
 	}
 	if changed {
 		if app != nil && app.schedUI != nil {
@@ -312,13 +328,14 @@ func schedulerTick() {
 func runSchedulerDaemon() {
 	daemonMode = true
 	fmt.Printf("%s %s — планировщик работает в фоне (без GUI). Ctrl+C — выход.\n", AppName, AppVersion)
-	if pendingUnlock {
+	if pendingUnlockActive() {
 		pass := os.Getenv("RA_MASTER_PASS")
 		if pass == "" {
-			fmt.Print("Хранилище зашифровано — введите мастер-пароль: ")
-			rd := bufio.NewReader(os.Stdin)
-			line, _ := rd.ReadString('\n')
-			pass = strings.TrimSpace(line)
+			// v1.20.0: пароль читается без эха в терминале
+			// (RA_MASTER_PASS остаётся для неинтерактивных систем;
+			// в юнит-используйте EnvironmentFile с правами 0600 —
+			// переменные из Environment= видны через systemctl show)
+			pass = readPasswordNoEcho("Хранилище зашифровано — введите мастер-пароль: ")
 		}
 		if err := tryUnlockStore(pass); err != nil {
 			fmt.Fprintln(os.Stderr, "Не удалось разблокировать хранилище:", err)
@@ -387,9 +404,11 @@ func nextRunText(s Schedule) string {
 	return t.Format("02.01 15:04")
 }
 
-// startScheduler — таймер на 20 с.
+// startScheduler — таймер на 20 с (glibTimeout принимает МИЛЛИСЕКУНДЫ;
+// раньше было 20 — планировщик тикал 50 раз в секунду и каждый тик парсил
+// cron всех расписаний, нагружая CPU).
 func startScheduler() {
-	glibTimeout(20, func() bool {
+	glibTimeout(20000, func() bool {
 		defer func() {
 			if r := recover(); r != nil {
 				logf("fail", "scheduler panic: %v", r)

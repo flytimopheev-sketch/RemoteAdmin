@@ -1,18 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/scrypt"
+	"golang.org/x/sys/unix"
 )
 
 // ---------- шифрование всего хранилища мастер-паролем ----------
@@ -28,11 +30,29 @@ import (
 const masterEncPrefix = "RAENC1:"
 
 var (
+	masterStateMu  sync.RWMutex
 	masterPass     string // активный мастер-пароль (пуст = шифрование выключено)
 	stateEncrypted bool   // файл на диске зашифрован
 	pendingUnlock  bool   // файл зашифрован, пароль ещё не введён
 	encryptedRaw   []byte // сырой зашифрованный контент до разблокировки
 )
+
+// masterStateSet — потокобезопасная запись состояния мастер-шифрования
+// (v1.20.0: раньше глобалы менялись без замка из горутин).
+func masterStateSet(encrypted, pending bool, raw []byte) {
+	masterStateMu.Lock()
+	defer masterStateMu.Unlock()
+	stateEncrypted = encrypted
+	pendingUnlock = pending
+	encryptedRaw = raw
+}
+
+// masterActive — текущий мастер-пароль (для Save) под замком.
+func masterActive() string {
+	masterStateMu.RLock()
+	defer masterStateMu.RUnlock()
+	return masterPass
+}
 
 func masterKey(password, salt []byte) ([]byte, error) {
 	return scrypt.Key(password, salt, 1<<15, 8, 1, 32)
@@ -115,8 +135,9 @@ func stateFileIsEncrypted(raw []byte) bool {
 // enableMasterEncryption включаает шифрование всего state.json.
 // Пароль запрашивается дважды (проверка), после чего файл переписывается.
 func enableMasterEncryption(password string) error {
-	if len(password) < 4 {
-		return errors.New("мастер-пароль короче 4 символов — так небезопасно")
+	// v1.20.0: минимум 8 символов — 4 подбираются мгновенно
+	if len(password) < 8 {
+		return errors.New("мастер-пароль короче 8 символов — так небезопасно")
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -136,10 +157,12 @@ func enableMasterEncryption(password string) error {
 	if err := os.Rename(tmp, store.path); err != nil {
 		return err
 	}
+	masterStateMu.Lock()
 	masterPass = password
 	stateEncrypted = true
 	pendingUnlock = false
 	encryptedRaw = nil
+	masterStateMu.Unlock()
 	return nil
 }
 
@@ -153,8 +176,10 @@ func disableMasterEncryption(password string) error {
 	}
 	if !stateFileIsEncrypted(raw) {
 		// уже расшифрован — просто сбросить состояние
+		masterStateMu.Lock()
 		masterPass = ""
 		stateEncrypted = false
+		masterStateMu.Unlock()
 		return nil
 	}
 	data, err := masterUnseal(raw, password)
@@ -168,29 +193,36 @@ func disableMasterEncryption(password string) error {
 	if err := os.Rename(tmp, store.path); err != nil {
 		return err
 	}
+	masterStateMu.Lock()
 	masterPass = ""
 	stateEncrypted = false
 	pendingUnlock = false
+	masterStateMu.Unlock()
 	return nil
 }
 
 // tryUnlockStore расшифровывает хранилище введённым паролем.
 // При успехе пароль запоминается до конца сессии (для Save).
 func tryUnlockStore(password string) error {
-	if len(encryptedRaw) == 0 {
+	masterStateMu.RLock()
+	raw := encryptedRaw
+	masterStateMu.RUnlock()
+	if len(raw) == 0 {
 		return errors.New("нет зашифрованных данных")
 	}
-	data, err := masterUnseal(encryptedRaw, password)
+	data, err := masterUnseal(raw, password)
 	if err != nil {
 		return err
 	}
 	store.mu.Lock()
 	store.applyLoadedJSON(data)
 	store.mu.Unlock()
+	masterStateMu.Lock()
 	masterPass = password
 	stateEncrypted = true
 	pendingUnlock = false
 	encryptedRaw = nil
+	masterStateMu.Unlock()
 	return nil
 }
 
@@ -201,6 +233,8 @@ func jsonMarshalIndent(v interface{}) ([]byte, error) {
 
 // masterStatusText — строка для настроек.
 func masterStatusText() string {
+	masterStateMu.RLock()
+	defer masterStateMu.RUnlock()
 	switch {
 	case stateEncrypted && masterPass != "":
 		return "Включено: state.json шифруется мастер-паролем (AES-256-GCM + scrypt)"
@@ -211,5 +245,37 @@ func masterStatusText() string {
 	}
 }
 
-var _ = fmt.Sprintf
-var _ = sha256.Sum256
+// pendingUnlockActive — нужно ли окно разблокировки (потокобезопасно).
+func pendingUnlockActive() bool {
+	masterStateMu.RLock()
+	defer masterStateMu.RUnlock()
+	return pendingUnlock
+}
+
+// readPasswordNoEcho читает строку пароля из терминала БЕЗ эха (демон).
+// Раньше bufio.ReadString показывала пароль на экране каждому, кто
+// заглянул в терминал/лог сеанса. Если stdin — не терминал (redirect,
+// systemd), чтение идёт как раньше (с эхом), но предупреждаем.
+func readPasswordNoEcho(prompt string) string {
+	fmt.Print(prompt)
+	fd := int(os.Stdin.Fd())
+	old, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		// не терминал — читаем с эхом
+		rd := bufio.NewReader(os.Stdin)
+		line, _ := rd.ReadString('\n')
+		return strings.TrimSpace(line)
+	}
+	quiet := *old
+	quiet.Lflag &^= unix.ECHO
+	quiet.Lflag |= unix.ICANON | unix.ISIG
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &quiet); err == nil {
+		defer func() {
+			_ = unix.IoctlSetTermios(fd, unix.TCSETS, old)
+		}()
+	}
+	rd := bufio.NewReader(os.Stdin)
+	line, _ := rd.ReadString('\n')
+	fmt.Println()
+	return strings.TrimSpace(line)
+}

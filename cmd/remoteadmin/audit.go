@@ -76,6 +76,10 @@ func auditAppend(e AuditEntry) {
 	}
 	auditMu.Lock()
 	defer auditMu.Unlock()
+	// v1.20.0: ротация при >5 МБ — audit.jsonl раньше рос без ограничений
+	if fi, serr := os.Stat(auditFile); serr == nil && fi.Size() > 5<<20 {
+		_ = os.Rename(auditFile, auditFile+".old")
+	}
 	f, err := os.OpenFile(auditFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return
@@ -297,22 +301,22 @@ func (u *AuditUI) exportCSV() {
 
 // sessionAuditStats считает итоги сессии выполнения для записи аудита.
 func (s *RunSession) sessionAuditStats() (ok, fail, warn, root int) {
-        s.mu.Lock()
-        defer s.mu.Unlock()
-        for _, r := range s.Results {
-                switch r.Status {
-                case StSuccess:
-                        ok++
-                case StError:
-                        fail++
-                case StCancelled:
-                        warn++
-                }
-        }
-        for _, t := range s.Tasks {
-                if t.Root {
-                        root++
-                }
-        }
-        return
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.Results {
+		switch r.Status {
+		case StSuccess:
+			ok++
+		case StError:
+			fail++
+		case StCancelled:
+			warn++
+		}
+	}
+	for _, t := range s.Tasks {
+		if t.Root {
+			root++
+		}
+	}
+	return
 }
