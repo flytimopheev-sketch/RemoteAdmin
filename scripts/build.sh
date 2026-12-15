@@ -12,7 +12,10 @@
 #   GTKLIB    — GTK3 lib dir to bundle into AppImage (auto-detected)
 set -e
 cd "$(dirname "$0")/.."
-export VERSION=1.19.0
+# v1.20.0: версия выводится из cmd/remoteadmin/version.go — раньше VERSION
+# обновлялся вручную и при забытой правке пакеты собирались со старым номером
+export VERSION=$(sed -n 's/^const AppVersion = "\(.*\)"/\1/p' cmd/remoteadmin/version.go)
+if [ -z "$VERSION" ]; then echo "не удалось определить версию из cmd/remoteadmin/version.go"; exit 1; fi
 export RELEASE=1
 export PKGNAME=remoteadmin
 export OUT=${OUT:-dist}
