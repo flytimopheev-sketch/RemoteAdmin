@@ -15,20 +15,25 @@ import (
 
 // ReportsUI — report log tab with HTML/CSV export.
 type ReportsUI struct {
-        widget gtk.IWidget
-        tree   *gtk.TreeView
-        st     *gtk.ListStore
-        detail *gtk.TextView
-        filter *gtk.ComboBoxText
-        curFlt int // 0 = all, 1 = только ошибки/предупреждения, 2 = только успешные
+        widget    gtk.IWidget
+        tree      *gtk.TreeView
+        st        *gtk.ListStore
+        detail    *gtk.TextView
+        filter    *gtk.ComboBoxText
+        period    *gtk.ComboBoxText // v1.22.0: период записей (всё время / сегодня / 7 дней / 30 дней)
+        search    *gtk.SearchEntry  // v1.22.0: поиск по задаче, хосту и выводу
+        curFlt    int               // 0 = all, 1 = только ошибки/предупреждения, 2 = только успешные, 3 = OK, 4 = WARN, 5 = FAIL
+        curPeriod int               // 0 = всё время, 1 = сегодня, 2 = 7 дней, 3 = 30 дней
+        curSearch string
 }
 
 const (
-        RCOL_TIME = 0
-        RCOL_TASK = 1
-        RCOL_HOST = 2
-        RCOL_STAT = 3
-        RCOL_IDX  = 4 // hidden: index into reports
+        RCOL_TIME   = 0
+        RCOL_TASK   = 1
+        RCOL_HOST   = 2
+        RCOL_STAT   = 3
+        RCOL_IDX    = 4 // hidden: index into reports
+        RCOL_REASON = 5 // hidden: краткая причина WARN/FAIL (v1.22.0, tooltip строки)
 )
 
 func newReportsUI() *ReportsUI {
@@ -41,6 +46,9 @@ func newReportsUI() *ReportsUI {
         u.filter.AppendText("Все записи")
         u.filter.AppendText("Только ошибки и предупреждения")
         u.filter.AppendText("Только успешные")
+        u.filter.AppendText("Только OK")
+        u.filter.AppendText("Только WARN")
+        u.filter.AppendText("Только FAIL")
         u.filter.SetActive(0)
         u.filter.SetTooltipText("Фильтр журнала по результату выполнения")
         u.filter.Connect("changed", func() {
@@ -48,14 +56,37 @@ func newReportsUI() *ReportsUI {
                 u.refresh()
         })
         toolbar.PackStart(u.filter, false, false, 0)
+        // v1.22.0 (дорожная карта, P1): расширенные фильтры — период и поиск
+        toolbar.PackStart(labelNew("Период:"), false, false, 2)
+        u.period, _ = gtk.ComboBoxTextNew()
+        u.period.AppendText("Всё время")
+        u.period.AppendText("Сегодня")
+        u.period.AppendText("7 дней")
+        u.period.AppendText("30 дней")
+        u.period.SetActive(0)
+        u.period.SetTooltipText("Показывать записи только за выбранный период")
+        u.period.Connect("changed", func() {
+                u.curPeriod = u.period.GetActive()
+                u.refresh()
+        })
+        toolbar.PackStart(u.period, false, false, 0)
+        u.search, _ = gtk.SearchEntryNew()
+        u.search.SetPlaceholderText("Поиск: задача, хост, текст вывода…")
+        u.search.SetWidthChars(18)
+        u.search.SetTooltipText("Полнотекстовый поиск по журналу: подстрока в задаче, имени хоста или выводе")
+        u.search.Connect("changed", func() {
+                u.curSearch = strings.ToLower(entText(&u.search.Entry))
+                u.refresh()
+        })
+        toolbar.PackStart(u.search, true, true, 0)
         btnHTML := buttonNew("Экспорт HTML")
-        btnHTML.SetTooltipText("Сохранить журнал как HTML-отчёт")
+        btnHTML.SetTooltipText("Сохранить журнал как HTML-отчёт (учитывая текущий фильтр)")
         btnHTML.Connect("clicked", func() { exportReportHTML() })
         btnCSV := buttonNew("Экспорт CSV")
-        btnCSV.SetTooltipText("Сохранить журнал как CSV-таблицу")
+        btnCSV.SetTooltipText("Сохранить журнал как CSV-таблицу (учитывая текущий фильтр)")
         btnCSV.Connect("clicked", func() { exportReportCSV() })
         btnPDF := buttonNew("Экспорт PDF")
-        btnPDF.SetTooltipText("Сохранить журнал как PDF-документ (шрифт встраивается, кириллица поддерживается)")
+        btnPDF.SetTooltipText("Сохранить журнал как PDF-документ (учитывая текущий фильтр)")
         btnPDF.Connect("clicked", func() { exportReportPDF() })
         btnClear := buttonNew("Очистить")
         btnClear.Connect("clicked", func() {
@@ -75,8 +106,8 @@ func newReportsUI() *ReportsUI {
         // it MUST exist in the model or selection clicks break (previously
         // caused Gtk-CRITICAL and a wrong detail pane).
         // Статус — Pango-markup: зелёный OK / красный FAIL / жёлтый WARN.
-        u.tree, u.st = makeTreeM([]string{"Время", "Задача", "Хост", "Статус", ""},
-                []glib.Type{glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING},
+        u.tree, u.st = makeTreeM([]string{"Время", "Задача", "Хост", "Статус", "", ""},
+                []glib.Type{glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING},
                 map[int]bool{RCOL_STAT: true})
         // двойной щелчок — «развёрнутая» запись: полный вывод команды
         u.tree.Connect("button-press-event", func(_ *gtk.TreeView, ev *gdk.Event) bool {
@@ -95,6 +126,10 @@ func newReportsUI() *ReportsUI {
                 return false
         })
         hideCol(u.tree, RCOL_IDX)
+        hideCol(u.tree, RCOL_REASON)
+        // v1.22.0 (дорожная карта, P1): причина WARN/FAIL видна в подсказке
+        // при наведении на строку журнала
+        u.tree.SetTooltipColumn(RCOL_REASON)
         sel, _ := u.tree.GetSelection()
         sel.Connect("changed", func() { u.showDetail() })
         sc := scrolled(u.tree, 0)
@@ -123,16 +158,98 @@ func newReportsUI() *ReportsUI {
         dsc.SetVExpand(true)
         dsc.SetSizeRequest(340, -1)
 
+        // v1.22.0 (дорожная карта, P1): действия над выбранной записью —
+        // «Повторить на этом хосте», «Терминал», «Копировать вывод».
+        actRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+        btnAgain := buttonNew("Повторить на этом хосте")
+        btnAgain.SetTooltipText("Повторить задачу из выбранной записи на том же хосте\n(для быстрых команд — та же команда)")
+        btnAgain.Connect("clicked", func() { u.repeatSelected() })
+        btnTerm := buttonNew("Терминал")
+        btnTerm.SetTooltipText("Открыть терминал на хосте из выбранной записи (вкладка «Терминалы»)")
+        btnTerm.Connect("clicked", func() { u.openTerminalForSelected() })
+        btnCopyOut := buttonNew("Копировать вывод")
+        btnCopyOut.SetTooltipText("Скопировать полный вывод выбранной записи в буфер обмена")
+        btnCopyOut.Connect("clicked", func() {
+                idx := u.selectedIndex()
+                if idx < 0 || idx >= len(store.State.Reports) {
+                        return
+                }
+                if cb, err := gtk.ClipboardGet(gdk.SELECTION_CLIPBOARD); err == nil && cb != nil {
+                        cb.SetText(store.State.Reports[idx].Output)
+                        logf("ok", "📋 Вывод скопирован (%d символов)", len(store.State.Reports[idx].Output))
+                }
+        })
+        actRow.PackStart(btnAgain, false, false, 0)
+        actRow.PackStart(btnTerm, false, false, 0)
+        actRow.PackStart(btnCopyOut, false, false, 0)
+        rightPane := boxNew(gtk.ORIENTATION_VERTICAL, 4)
+        rightPane.PackStart(actRow, false, false, 0)
+        rightPane.PackStart(dsc, true, true, 0)
+
         // NB: правая панель (детали записи) раньше была приклеена к правому
         // краю без возможности растянуть её — пользователь жаловался, что она
         // узкая. Теперь это GtkPaned: границу «список | детали» можно тащить
         // мышью, положение запоминается между сеансами.
-        panes := makeHPaned("reports", sc, dsc, 560)
+        panes := makeHPaned("reports", sc, rightPane, 560)
 
         root.PackStart(panes, true, true, 0)
         u.refresh()
         u.widget = root
         return u
+}
+
+// reportMatchesPeriod — период-фильтр записи (v1.22.0): сегодня / 7 дней /
+// 30 дней / всё время. Время записи — строка «2006-01-02 15:04:05».
+func reportMatchesPeriod(r ReportEntry, period int) bool {
+        if period == 0 {
+                return true
+        }
+        t, err := time.ParseInLocation("2006-01-02 15:04:05", r.Time, time.Local)
+        if err != nil {
+                return true // неразбираемое время не прячем
+        }
+        now := time.Now()
+        switch period {
+        case 1:
+                y1, m1, d1 := t.Date()
+                y2, m2, d2 := now.Date()
+                return y1 == y2 && m1 == m2 && d1 == d2
+        case 2:
+                return t.After(now.AddDate(0, 0, -7))
+        case 3:
+                return t.After(now.AddDate(0, 0, -30))
+        }
+        return true
+}
+
+// reportMatchesSearch — поиск по задаче, хосту и выводу (v1.22.0).
+func reportMatchesSearch(r ReportEntry, q string) bool {
+        if q == "" {
+                return true
+        }
+        return strings.Contains(strings.ToLower(r.Task), q) ||
+                strings.Contains(strings.ToLower(r.Host), q) ||
+                strings.Contains(strings.ToLower(r.Output), q)
+}
+
+// reportReason — краткая причина WARN/FAIL для подсказки строки журнала
+// (v1.22.0): первая содержательная строка вывода, до 160 символов.
+func reportReason(r ReportEntry) string {
+        if r.Status == "OK" {
+                return ""
+        }
+        for _, line := range strings.Split(strings.ReplaceAll(r.Output, "\r\n", "\n"), "\n") {
+                line = strings.TrimSpace(line)
+                if line == "" {
+                        continue
+                }
+                line = redactSecrets(line)
+                if len(line) > 160 {
+                        line = string([]rune(line)[:160]) + "…"
+                }
+                return "Причина: " + line
+        }
+        return "Причина: вывод пуст"
 }
 
 func (u *ReportsUI) refresh() {
@@ -150,13 +267,105 @@ func (u *ReportsUI) refresh() {
                 if u.curFlt == 2 && r.Status != "OK" {
                         continue
                 }
+                if u.curFlt == 3 && r.Status != "OK" {
+                        continue
+                }
+                if u.curFlt == 4 && r.Status != "WARN" {
+                        continue
+                }
+                if u.curFlt == 5 && r.Status != "FAIL" {
+                        continue
+                }
+                if !reportMatchesPeriod(r, u.curPeriod) {
+                        continue
+                }
+                if !reportMatchesSearch(r, u.curSearch) {
+                        continue
+                }
                 iter := u.st.Append()
-                _ = u.st.Set(iter, []int{RCOL_TIME, RCOL_TASK, RCOL_HOST, RCOL_STAT, RCOL_IDX},
-                        []interface{}{r.Time, r.Task, r.Host, statusMarkup(r.Status), fmt.Sprintf("%d", i)})
+                _ = u.st.Set(iter, []int{RCOL_TIME, RCOL_TASK, RCOL_HOST, RCOL_STAT, RCOL_IDX, RCOL_REASON},
+                        []interface{}{r.Time, r.Task, r.Host, statusMarkup(r.Status), fmt.Sprintf("%d", i), reportReason(r)})
         }
         if u.detail != nil {
                 tvSetText(u.detail, "")
         }
+}
+
+// filteredReports — записи, видимые при текущих фильтрах (v1.22.0):
+// экспорт HTML/CSV/PDF выгружает именно их, а не весь журнал.
+func (u *ReportsUI) filteredReports() []ReportEntry {
+        reps := store.State.Reports
+        out := []ReportEntry{}
+        for i := len(reps) - 1; i >= 0; i-- {
+                r := reps[i]
+                if u.curFlt == 1 && r.Status == "OK" {
+                        continue
+                }
+                if u.curFlt == 2 && r.Status != "OK" {
+                        continue
+                }
+                if u.curFlt == 3 && r.Status != "OK" {
+                        continue
+                }
+                if u.curFlt == 4 && r.Status != "WARN" {
+                        continue
+                }
+                if u.curFlt == 5 && r.Status != "FAIL" {
+                        continue
+                }
+                if !reportMatchesPeriod(r, u.curPeriod) {
+                        continue
+                }
+                if !reportMatchesSearch(r, u.curSearch) {
+                        continue
+                }
+                out = append(out, r)
+        }
+        // хронологический порядок в выгрузках (старые сверху)
+        for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+                out[i], out[j] = out[j], out[i]
+        }
+        return out
+}
+
+// repeatSelected — «Повторить на этом хосте» (v1.22.0): для быстрых команд
+// повторяется та же команда на том же хосте; для прочих задач показывается
+// подсказка, как повторить руками.
+func (u *ReportsUI) repeatSelected() {
+        idx := u.selectedIndex()
+        if idx < 0 || idx >= len(store.State.Reports) {
+                return
+        }
+        r := store.State.Reports[idx]
+        const quickPrefix = "Быстрая команда: "
+        if cmd, ok := strings.CutPrefix(r.Task, quickPrefix); ok && strings.TrimSpace(cmd) != "" {
+                logf("info", "↻ Повтор быстрой команды на %s: %s", r.Host, cmd)
+                go runQuickCommand([]string{r.Host}, cmd)
+                return
+        }
+        infoDialog(app.window, "Повтор в один клик доступен для быстрых команд.\n\n"+
+                "Для этой задачи («"+r.Task+"») повторите её через исходный раздел:\n"+
+                "• сценарии — вкладка «Сценарии»;\n"+
+                "• плейбук — вкладка «Плейбук»;\n"+
+                "• действия (Ping, Диски…) — кнопка на вкладке «Хосты».")
+}
+
+// openTerminalForSelected — открыть терминал на хосте из записи журнала
+// (v1.22.0): хост выбирается в списке «Хостов» и открывается вкладка
+// «Терминалы», которая подключает отмеченные хосты.
+func (u *ReportsUI) openTerminalForSelected() {
+        idx := u.selectedIndex()
+        if idx < 0 || idx >= len(store.State.Reports) {
+                return
+        }
+        ip := store.State.Reports[idx].Host
+        if app == nil || app.hostsUI == nil {
+                return
+        }
+        app.activateNav("hosts")
+        app.hostsUI.selectHostsByIP([]string{ip})
+        app.activateNav("multiterm")
+        logf("ok", "🖥 Терминал для %s открыт на вкладке «Терминалы»", ip)
 }
 
 func (u *ReportsUI) selectedIndex() int {
@@ -313,6 +522,17 @@ func classifyLine(line string) string {
         return ""
 }
 
+// exportReports — записи для экспорта: видимые при текущем фильтре
+// журнала (v1.22.0). Экспорт выгружает то, что видит администратор.
+func exportReports() []ReportEntry {
+        if app != nil && app.repUI != nil {
+                if fr := app.repUI.filteredReports(); len(fr) > 0 {
+                        return fr
+                }
+        }
+        return store.State.Reports
+}
+
 func exportReportHTML() {
         if len(store.State.Reports) == 0 {
                 warnDialog(app.window, "Журнал пуст — нечего экспортировать")
@@ -322,11 +542,11 @@ func exportReportHTML() {
         if fn == "" {
                 return
         }
-        if err := os.WriteFile(fn, []byte(buildReportHTML()), 0644); err != nil {
+        if err := os.WriteFile(fn, []byte(buildReportHTML(exportReports())), 0644); err != nil {
                 errDialog(app.window, "Экспорт: "+err.Error())
                 return
         }
-        logf("ok", "🌐 HTML-отчёт: %s", fn)
+        logf("ok", "🌐 HTML-отчёт: %s (%d записей)", fn, len(exportReports()))
 }
 
 func exportReportCSV() {
@@ -346,17 +566,17 @@ func exportReportCSV() {
         defer f.Close()
         w := csv.NewWriter(f)
         _ = w.Write([]string{"Время", "Задача", "Хост", "Статус", "Вывод"})
-        for _, r := range store.State.Reports {
+        for _, r := range exportReports() {
                 _ = w.Write([]string{r.Time, r.Task, r.Host, r.Status, r.Output})
         }
         w.Flush()
-        logf("ok", "📊 CSV-отчёт: %s", fn)
+        logf("ok", "📊 CSV-отчёт: %s (%d записей)", fn, len(exportReports()))
 }
 
-func buildReportHTML() string {
+func buildReportHTML(reps []ReportEntry) string {
         okN, failN, warnN := 0, 0, 0
         hosts := map[string]bool{}
-        for _, r := range store.State.Reports {
+        for _, r := range reps {
                 switch r.Status {
                 case "OK":
                         okN++
@@ -388,14 +608,14 @@ pre{white-space:pre-wrap;margin:0;color:#5f6368;max-width:520px;font-size:12px;}
         fmt.Fprintf(&b, "<h1>RemoteAdmin — отчёт о выполнении</h1>\n<div class=\"sub\">Сформирован %s • RemoteAdmin %s</div>\n",
                 time.Now().Format("02.01.2006 15:04:05"), AppVersion)
         b.WriteString("<div class=\"cards\">")
-        fmt.Fprintf(&b, "<div class=\"card\"><div class=\"n\">%d</div>Всего</div>", len(store.State.Reports))
+        fmt.Fprintf(&b, "<div class=\"card\"><div class=\"n\">%d</div>Всего</div>", len(reps))
         fmt.Fprintf(&b, "<div class=\"card\"><div class=\"n ok\">%d</div>Успешно</div>", okN)
         fmt.Fprintf(&b, "<div class=\"card\"><div class=\"n warn\">%d</div>Предупреждения</div>", warnN)
         fmt.Fprintf(&b, "<div class=\"card\"><div class=\"n fail\">%d</div>Ошибки</div>", failN)
         fmt.Fprintf(&b, "<div class=\"card\"><div class=\"n\">%d</div>Хостов</div>", len(hosts))
         b.WriteString("</div>\n")
         b.WriteString("<table><tr><th>Время</th><th>Задача</th><th>Хост</th><th>Статус</th><th>Вывод</th></tr>\n")
-        for _, r := range store.State.Reports {
+        for _, r := range reps {
                 fmt.Fprintf(&b, "<tr><td>%s</td><td>%s</td><td>%s</td><td class=\"st-%s\">%s</td><td><pre>%s</pre></td></tr>\n",
                         html.EscapeString(r.Time), html.EscapeString(r.Task), html.EscapeString(r.Host),
                         r.Status, r.Status, html.EscapeString(r.Output))

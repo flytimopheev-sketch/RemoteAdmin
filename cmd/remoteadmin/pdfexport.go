@@ -42,6 +42,7 @@ func findPDFFont() string {
 }
 
 func exportReportPDF() {
+        reps := exportReports()
         if len(store.State.Reports) == 0 {
                 warnDialog(app.window, "Журнал пуст — нечего экспортировать")
                 return
@@ -55,14 +56,14 @@ func exportReportPDF() {
         if fn == "" {
                 return
         }
-        if err := writeReportPDF(fn, font); err != nil {
+        if err := writeReportPDF(fn, font, reps); err != nil {
                 errDialog(app.window, "Экспорт PDF: "+err.Error())
                 return
         }
-        logf("ok", "📄 PDF-отчёт: %s", fn)
+        logf("ok", "📄 PDF-отчёт: %s (%d записей)", fn, len(reps))
 }
 
-func writeReportPDF(path, fontPath string) error {
+func writeReportPDF(path, fontPath string, reps []ReportEntry) error {
         pdf := fpdf.New("P", "mm", "A4", "")
         pdf.SetMargins(12, 12, 12)
         pdf.SetAutoPageBreak(true, 14)
@@ -73,7 +74,7 @@ func writeReportPDF(path, fontPath string) error {
         // статистика
         okN, failN, warnN := 0, 0, 0
         hosts := map[string]bool{}
-        for _, r := range store.State.Reports {
+        for _, r := range reps {
                 switch r.Status {
                 case "OK":
                         okN++
@@ -95,7 +96,7 @@ func writeReportPDF(path, fontPath string) error {
         pdf.SetFont("sans", "", 9)
         pdf.SetTextColor(95, 99, 104)
         pdf.Cell(0, 6, fmt.Sprintf("Сформирован %s  •  RemoteAdmin %s  •  записей: %d, хостов: %d",
-                time.Now().Format("02.01.2006 15:04:05"), AppVersion, len(store.State.Reports), len(hosts)))
+                time.Now().Format("02.01.2006 15:04:05"), AppVersion, len(reps), len(hosts)))
         pdf.Ln(9)
 
         // карточки-счётчики
@@ -114,7 +115,7 @@ func writeReportPDF(path, fontPath string) error {
         y0 := pdf.GetY()
         pageW, pageH := pdf.GetPageSize()
         w := (pageW - 24 - 12) / 4
-        drawStatCard(12, w, len(store.State.Reports), "Всего", 32, 41, 57)
+        drawStatCard(12, w, len(reps), "Всего", 32, 41, 57)
         pdf.SetXY(12+w+4, y0)
         drawStatCard(16+w, w, okN, "Успешно", 24, 128, 56)
         pdf.SetXY(16+2*w, y0)
@@ -144,7 +145,7 @@ func writeReportPDF(path, fontPath string) error {
         pdf.Ln(-1)
 
         pdf.SetFont("sans", "", 8)
-        for _, r := range store.State.Reports {
+        for _, r := range reps {
                 // цвет статуса
                 switch r.Status {
                 case "OK":

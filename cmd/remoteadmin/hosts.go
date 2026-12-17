@@ -14,17 +14,21 @@ import (
 
 // HostsUI holds the left panel: groups + host list + quick actions.
 type HostsUI struct {
-        widget     gtk.IWidget
-        search     *gtk.SearchEntry
-        favOnlyC   *gtk.CheckButton
-        favOnly    bool
-        hostTree   *gtk.TreeView
-        hostStore  *gtk.ListStore
-        groupTree  *gtk.TreeView
-        groupStore *gtk.ListStore
-        filter     string
-        addEntry   *gtk.Entry
-        lastGroup  string // последняя выбранная группа (для восстановления сессии)
+        widget       gtk.IWidget
+        search       *gtk.SearchEntry
+        favOnlyC     *gtk.CheckButton
+        favOnly      bool
+        statusCombo  *gtk.ComboBoxText // v1.22.0: фильтр по статусу (Онлайн/Недоступен/Не проверялся)
+        statusFilter string            // "", "ok", "fail", "run"
+        sortCol      int               // v1.22.0: сортировка по клику на заголовок (-1=естественный, 0=имя, 1=группа)
+        sortAsc      bool              // направление сортировки
+        hostTree     *gtk.TreeView
+        hostStore    *gtk.ListStore
+        groupTree    *gtk.TreeView
+        groupStore   *gtk.ListStore
+        filter       string
+        addEntry     *gtk.Entry
+        lastGroup    string // последняя выбранная группа (для восстановления сессии)
 }
 
 // host store columns
@@ -225,11 +229,92 @@ func newHostsUI() *HostsUI {
                 u.refreshHostList()
         })
         searchRow.PackStart(u.favOnlyC, false, false, 0)
+        // v1.22.0: фильтр статуса прямо в списке — Онлайн / Недоступен /
+        // В работе / Не проверялся (точки статусов обновляются после
+        // Ping/запусков задач)
+        u.statusCombo, _ = gtk.ComboBoxTextNew()
+        u.statusCombo.AppendText("Все статусы")
+        u.statusCombo.AppendText("● Онлайн")
+        u.statusCombo.AppendText("● Недоступен")
+        u.statusCombo.AppendText("◐ В работе")
+        u.statusCombo.AppendText("○ Не проверялся")
+        u.statusCombo.SetActive(0)
+        u.statusCombo.SetTooltipText("Фильтр списка по статусу хоста (обновляется после Ping и запусков)")
+        u.statusCombo.Connect("changed", func() {
+                switch u.statusCombo.GetActive() {
+                case 1:
+                        u.statusFilter = "ok"
+                case 2:
+                        u.statusFilter = "fail"
+                case 3:
+                        u.statusFilter = "run"
+                case 4:
+                        u.statusFilter = "none"
+                default:
+                        u.statusFilter = ""
+                }
+                u.refreshHostList()
+        })
+        searchRow.PackStart(u.statusCombo, false, false, 0)
         midBox.PackStart(searchRow, false, false, 0)
+
+        // v1.22.0: массовый выбор — кнопки «Выбрать все» и «Снять выделение»
+        // (дублируются горячими клавишами Ctrl+A и Esc на списке хостов)
+        selRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+        btnSelAll := buttonNew("Выбрать все")
+        addClass(btnSelAll, "actbtn")
+        btnSelAll.SetTooltipText("Отметить все хосты в списке (учитывая фильтр и группу) — Ctrl+A")
+        btnSelAll.Connect("clicked", func() {
+                if sel, err := u.hostTree.GetSelection(); err == nil {
+                        sel.SelectAll()
+                }
+        })
+        btnSelNone := buttonNew("Снять выделение")
+        addClass(btnSelNone, "actbtn")
+        btnSelNone.SetTooltipText("Снять отметку со всех хостов — Esc")
+        btnSelNone.Connect("clicked", func() {
+                if sel, err := u.hostTree.GetSelection(); err == nil {
+                        sel.UnselectAll()
+                }
+        })
+        selRow.PackStart(btnSelAll, false, false, 0)
+        selRow.PackStart(btnSelNone, false, false, 0)
+        midBox.PackStart(selRow, false, false, 0)
 
         u.hostTree, u.hostStore = makeHostTree()
         hideCol(u.hostTree, HCOL_IP)
         hideCol(u.hostTree, HCOL_COLOR)
+        // v1.22.0 (дорожная карта, P1): сортировка списка кликом по заголовкам
+        // «Хост» (колонка 1) и «Группа» (колонка 3); повторный клик меняет
+        // направление. Индикатор направления — стрелка в заголовке.
+        u.sortCol, u.sortAsc = -1, true
+        u.hostTree.SetHeadersClickable(true)
+        u.hostTree.SetHeadersVisible(true)
+        sortTitles := map[int]string{1: "Хост", 3: "Группа"}
+        clickCol := map[int]int{1: 0, 3: 1} // индекс колонки дерева -> sortCol
+        ci := 0
+        for c := u.hostTree.GetColumns(); c != nil; c = c.Next() {
+                col, ok := c.Data().(*gtk.TreeViewColumn)
+                idx := ci
+                ci++
+                if !ok || col == nil {
+                        continue
+                }
+                if _, wants := sortTitles[idx]; wants {
+                        cc := col
+                        cc.Connect("clicked", func() {
+                                sc := clickCol[idx]
+                                if u.sortCol == sc && u.sortAsc {
+                                        u.sortAsc = false
+                                } else {
+                                        u.sortCol = sc
+                                        u.sortAsc = true
+                                }
+                                u.updateSortTitles()
+                                u.refreshHostList()
+                        })
+                }
+        }
         selH, _ := u.hostTree.GetSelection()
         selH.SetMode(gtk.SELECTION_MULTIPLE)
         // выбор хостов мгновенно отражается в строке цели плейбука
@@ -250,12 +335,32 @@ func newHostsUI() *HostsUI {
                 }
         })
 
-        // Delete key removes selected hosts
+        // Delete key removes selected hosts; v1.22.0: Ctrl+A — выбрать все,
+        // Esc — снять выделение, Enter — перейти к терминалам
         u.hostTree.Connect("key-press-event", func(_ *gtk.TreeView, ev *gdk.Event) bool {
                 ke := gdk.EventKeyNewFromEvent(ev)
-                if ke.KeyVal() == gdk.KEY_Delete {
+                switch ke.KeyVal() {
+                case gdk.KEY_Delete:
                         u.deleteSelected()
                         return true
+                case gdk.KEY_A, gdk.KEY_a:
+                        if ke.State()&gdk.CONTROL_MASK != 0 {
+                                if sel, err := u.hostTree.GetSelection(); err == nil {
+                                        sel.SelectAll()
+                                }
+                                return true
+                        }
+                case gdk.KEY_Escape:
+                        if sel, err := u.hostTree.GetSelection(); err == nil {
+                                sel.UnselectAll()
+                        }
+                        return true
+                case gdk.KEY_Return, gdk.KEY_KP_Enter:
+                        // Enter — открыть терминалы для отмеченных хостов
+                        if len(u.selectedHosts()) > 0 {
+                                app.activateNav("multiterm")
+                                return true
+                        }
                 }
                 return false
         })
@@ -396,6 +501,39 @@ func newHostsUI() *HostsUI {
         })
         credGrid.attach(btnKeyBrowse, 2, 4, 1, 1)
 
+        // v1.22.0 (дорожная карта, P1): «глаз» у каждого пароля — показать
+        // символы для проверки ввода; по умолчанию поле скрыто точками
+        mkEye := func(e *gtk.Entry) *gtk.Button {
+                b := buttonNew("👁")
+                addClass(b, "flat")
+                b.SetTooltipText("Показать/скрыть пароль")
+                b.Connect("clicked", func() { e.SetVisibility(!e.GetVisibility()) })
+                return b
+        }
+        credGrid.attach(mkEye(passE), 2, 1, 1, 1)
+        credGrid.attach(mkEye(rootE), 2, 3, 1, 1)
+        credGrid.attach(mkEye(keyPassE), 2, 5, 1, 1)
+
+        // v1.22.0 (дорожная карта, P1): «Проверить подключение» — быстрая
+        // проверка доступности и авторизации по текущим доступам
+        btnCheckConn := buttonNew("Проверить подключение")
+        btnCheckConn.SetHAlign(gtk.ALIGN_CENTER)
+        addClass(btnCheckConn, "actbtn")
+        btnCheckConn.SetTooltipText("Проверить доступность порта SSH и авторизацию с текущими логином/паролем/ключом\nна выбранных хостах (или на всех, если ничего не отмечено)")
+        btnCheckConn.Connect("clicked", func() {
+                ips := u.selectedHosts()
+                if len(ips) == 0 {
+                        ips = u.targetHosts()
+                }
+                if len(ips) == 0 {
+                        warnDialog(app.window, "Список хостов пуст — добавьте хотя бы один адрес")
+                        return
+                }
+                logf("info", "🔎 Проверка подключения: %d хост(ов)", len(ips))
+                runPingAction(ips)
+        })
+        rightBox.PackStart(btnCheckConn, false, false, 0)
+
         userE.SetText(store.State.Username)
         keyE.SetText(store.State.KeyPath)
 
@@ -475,12 +613,17 @@ func newHostsUI() *HostsUI {
         mkAct(4, 1, 1, "Кто входил",
                 "Последние входы (last) и кто в системе сейчас (who) на выбранных хостах",
                 func() { runLastAction(u.selectedHosts()) })
-        mkAct(5, 0, 1, "Перезагрузка",
+        // v1.22.0 (дорожная карта, P0): опасные действия выделены красным
+        // стилем — их видно с первого взгляда и нельзя перепутать с
+        // безобидными кнопками
+        btnReboot := mkAct(5, 0, 1, "Перезагрузка",
                 "Аккуратная перезагрузка выбранных хостов (shutdown -r now, с подтверждением)",
                 func() { u.powerAction("reboot") })
-        mkAct(5, 1, 1, "Выключение",
+        addClass(btnReboot, "danger")
+        btnPoweroff := mkAct(5, 1, 1, "Выключение",
                 "Аккуратное выключение выбранных хостов (shutdown -h now, с подтверждением)",
                 func() { u.powerAction("poweroff") })
+        addClass(btnPoweroff, "danger")
         // v1.21.0: кнопка «Принтеры» — окно system-config-printer выбранного
         // хоста открывается на ЭТОМ компьютере (SSH X11-форвардинг, как
         // ssh -Y). Одно нажатие вместо: ssh -Y admin@хост → «yes» → su →
@@ -492,6 +635,30 @@ func newHostsUI() *HostsUI {
                         "Нужен один выбранный хост; при включённом root-режиме окно\n"+
                         "открывается с правами root (пароль su передаётся автоматически).",
                 func() { runPrinterAction(u.selectedHosts()) })
+        // v1.22.0 (дорожная карта, P2): копирование имён выбранных хостов —
+        // для писем, документации и списков (рядом с «Копировать IP»)
+        mkAct(7, 0, 2, "Копировать имя",
+                "Скопировать имена выбранных хостов (как в списке) в буфер обмена",
+                func() {
+                        ips := u.selectedHosts()
+                        if len(ips) == 0 {
+                                warnDialog(app.window, "Отметьте хосты в списке")
+                                return
+                        }
+                        names := make([]string, 0, len(ips))
+                        for _, ip := range ips {
+                                if h := store.FindHost(ip); h != nil {
+                                        names = append(names, h.DisplayName())
+                                } else {
+                                        names = append(names, ip)
+                                }
+                        }
+                        if cb, err := gtk.ClipboardGet(gdk.SELECTION_CLIPBOARD); err == nil && cb != nil {
+                                cb.SetText(strings.Join(names, "\n"))
+                                logf("ok", "📋 Скопировано имён хостов: %d", len(names))
+                                app.setStatus(fmt.Sprintf("Скопировано: %d имён", len(names)))
+                        }
+                })
         rightBox.PackStart(actGrid, false, false, 0)
 
         // v1.15.0: история быстрых команд ВИДНА — кнопка «История» рядом с
@@ -503,8 +670,11 @@ func newHostsUI() *HostsUI {
         cmdE.SetPlaceholderText("Быстрая команда… (↑↓ — история)")
         histBtn := buttonNew("История")
         histBtn.SetTooltipText("Показать историю быстрых команд — щёлкните по строке, чтобы подставить её в поле")
+        snipBtn := buttonNew("Сниппеты")
+        snipBtn.SetTooltipText("Сохранённые команды (сниппеты): вставить в поле, добавить или удалить — v1.22.0")
         cmdRow.PackStart(cmdE, true, true, 0)
         cmdRow.PackStart(histBtn, false, false, 0)
+        cmdRow.PackStart(snipBtn, false, false, 0)
         rightBox.PackStart(cmdRow, false, false, 0)
         hist := newHistory()
         hist.load(store.State.QuickCmdHist)
@@ -542,6 +712,9 @@ func newHostsUI() *HostsUI {
         })
         histBtn.Connect("clicked", func() {
                 showQuickHistoryDialog(cmdE, hist)
+        })
+        snipBtn.Connect("clicked", func() {
+                showQuickSnippetsDialog(cmdE)
         })
 
         sep2, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)
@@ -722,6 +895,17 @@ func (u *HostsUI) refreshGroups() {
                 groups = append([]string{"Общие"}, groups...)
         }
         sort.Strings(groups[1:])
+        // v1.22.0 (дорожная карта, P1): явная строка «Все хосты» — раньше
+        // «все» можно было получить только снятием выбора с группы, что не
+        // было очевидно. Total = сумма всех хостов.
+        total := 0
+        for _, c := range counts {
+                total += c
+        }
+        allIter := u.groupStore.Append()
+        _ = u.groupStore.Set(allIter, []int{GCOL_NAME, GCOL_COUNT, GCOL_RAW},
+                []interface{}{"<span foreground=\"#94a3b8\">●</span>  <b>Все хосты</b>",
+                        fmt.Sprintf("%d", total), "Все хосты"})
         for _, g := range groups {
                 iter := u.groupStore.Append()
                 mk := fmt.Sprintf("<span foreground=\"%s\">●</span>  %s",
@@ -731,6 +915,33 @@ func (u *HostsUI) refreshGroups() {
         }
         if prevGroup != "" {
                 u.selectGroup(prevGroup) // выбирает строку заново (вызовет refreshHostList — идемпотентно)
+        }
+}
+
+// updateSortTitles обновляет заголовки «Хост»/«Группа» стрелкой направления
+// сортировки (v1.22.0).
+func (u *HostsUI) updateSortTitles() {
+        names := map[int]string{1: "Хост", 3: "Группа"}
+        cols := map[int]int{1: 0, 3: 1}
+        ci := 0
+        for c := u.hostTree.GetColumns(); c != nil; c = c.Next() {
+                col, ok := c.Data().(*gtk.TreeViewColumn)
+                idx := ci
+                ci++
+                if !ok || col == nil {
+                        continue
+                }
+                if name, known := names[idx]; known {
+                        if sc, active := cols[idx]; active && u.sortCol == sc {
+                                if u.sortAsc {
+                                        col.SetTitle(name + " ▲")
+                                } else {
+                                        col.SetTitle(name + " ▼")
+                                }
+                        } else {
+                                col.SetTitle(name)
+                        }
+                }
         }
 }
 
@@ -754,6 +965,33 @@ func (u *HostsUI) refreshHostList() {
                 }
                 return hosts[i].DisplayName() < hosts[j].DisplayName()
         })
+        // v1.22.0 (дорожная карта, P1): сортировка кликом по заголовку колонки
+        // («Хост», «Группа») — asc/desc переключается повторным кликом.
+        // sortCol: -1 = естественный порядок (группа, имя), 0 = по имени,
+        // 1 = по группе.
+        if u.sortCol == 1 { // Группа
+                sort.SliceStable(hosts, func(i, j int) bool {
+                        gi, gj := hosts[i].Group, hosts[j].Group
+                        ni, nj := hosts[i].DisplayName(), hosts[j].DisplayName()
+                        if gi != gj {
+                                if u.sortAsc {
+                                        return gi < gj
+                                }
+                                return gi > gj
+                        }
+                        if u.sortAsc {
+                                return ni < nj
+                        }
+                        return ni > nj
+                })
+        } else if u.sortCol == 0 { // Хост — по имени
+                sort.SliceStable(hosts, func(i, j int) bool {
+                        if u.sortAsc {
+                                return hosts[i].DisplayName() < hosts[j].DisplayName()
+                        }
+                        return hosts[i].DisplayName() > hosts[j].DisplayName()
+                })
+        }
         for _, h := range hosts {
                 if hasGroup && selGroup != "Все хосты" && h.Group != selGroup {
                         continue
@@ -762,6 +1000,13 @@ func (u *HostsUI) refreshHostList() {
                         continue
                 }
                 if u.filter != "" && !hostMatchesFilter(h, u.filter) {
+                        continue
+                }
+                // v1.22.0: фильтр статуса — «не проверялся» = пустой статус
+                if u.statusFilter == "none" && h.Status != "" {
+                        continue
+                }
+                if u.statusFilter != "" && u.statusFilter != "none" && h.Status != u.statusFilter {
                         continue
                 }
                 emoji, color := statusView(h.Status)
@@ -880,8 +1125,9 @@ func (u *HostsUI) selectedGroup() (string, bool) {
         return g, true
 }
 
-// selectGroup programmatically selects a group row by name ("Все хосты"
-// clears the selection).
+// selectGroup programmatically selects a group row by name; "Все хосты"
+// selects the explicit «Все хосты» row (added in v1.22.0), "" clears the
+// selection which also means "all hosts".
 func (u *HostsUI) selectGroup(name string) {
         if u.groupTree == nil {
                 return
@@ -894,13 +1140,14 @@ func (u *HostsUI) selectGroup(name string) {
         if err != nil {
                 return
         }
-        if name == "" || name == "Все хосты" {
+        if name == "" {
                 sel.UnselectAll()
                 return
         }
         iter, ok2 := m.GetIterFirst()
         for ok2 {
-                if iterGetString(m, iter, GCOL_NAME) == name {
+                raw := iterGetString(m, iter, GCOL_RAW)
+                if raw == name || iterGetString(m, iter, GCOL_NAME) == name {
                         sel.SelectIter(iter)
                         return
                 }
@@ -1470,6 +1717,125 @@ func showQuickHistoryDialog(cmdE *gtk.Entry, h *history) {
                         return false
                 })
         }
+        box.ShowAll()
+        d.Run()
+}
+
+// showQuickSnippetsDialog — сохранённые команды (сниппеты) для поля
+// «Быстрая команда» (v1.22.0, дорожная карта P1): вставка в поле одним
+// щелчком, добавление нового сниппета и удаление выбранного. Сниппеты
+// хранятся в state.json и переживают перезапуск.
+func showQuickSnippetsDialog(cmdE *gtk.Entry) {
+        d, err := gtk.DialogNewWithButtons("Сниппеты команд", app.window, gtk.DIALOG_MODAL,
+                []interface{}{"Закрыть", gtk.RESPONSE_CLOSE},
+        )
+        if err != nil || d == nil {
+                return
+        }
+        defer d.Destroy()
+        registerModal(d)
+        d.SetDefaultSize(620, 460)
+        box, _ := d.GetContentArea()
+        box.SetMarginStart(10)
+        box.SetMarginEnd(10)
+        box.SetMarginTop(8)
+        box.SetMarginBottom(6)
+
+        newE, _ := gtk.EntryNew()
+        newE.SetPlaceholderText("Новая команда (например: df -h / ; systemctl restart nginx)")
+        btnAdd := buttonNew("Добавить")
+        addRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+        addRow.PackStart(newE, true, true, 0)
+        addRow.PackStart(btnAdd, false, false, 0)
+        box.PackStart(addRow, false, false, 4)
+
+        tv, st := makeTree([]string{"Сниппет"}, []glib.Type{glib.TYPE_STRING})
+        refill := func() {
+                st.Clear()
+                for i, s := range store.State.QuickSnippets {
+                        iter := st.Append()
+                        _ = st.Set(iter, []int{0}, []interface{}{fmt.Sprintf("%d. %s", i+1, s)})
+                }
+        }
+        refill()
+        sel, _ := tv.GetSelection()
+        sel.SetMode(gtk.SELECTION_SINGLE)
+        sc := scrolled(tv, 0)
+        sc.SetVExpand(true)
+        box.PackStart(sc, true, true, 4)
+
+        btnDel := buttonNew("Удалить выбранный")
+        btnDel.SetTooltipText("Удалить выбранный сниппет из списка")
+        btnIns := buttonNew("Вставить в поле")
+        btnIns.SetTooltipText("Подставить выбранный сниппет в поле быстрой команды")
+        btnRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+        btnRow.PackStart(btnIns, false, false, 0)
+        btnRow.PackStart(btnDel, false, false, 0)
+        box.PackStart(btnRow, false, false, 4)
+        hint := labelNew("Двойной щелчок по строке — подставить сниппет в поле быстрой команды.\n" +
+                "Сниппеты хранятся в настройках и доступны после перезапуска.")
+        addClass(hint, "ramuted")
+        hint.SetXAlign(0)
+        hint.SetLineWrap(true)
+        box.PackStart(hint, false, false, 4)
+
+        // числовой префикс «N. » отбрасывается при чтении строки
+        pickSelected := func() string {
+                s := selString(tv, 0)
+                if i := strings.Index(s, ". "); i >= 0 {
+                        return s[i+2:]
+                }
+                return s
+        }
+        addSnippet := func() {
+                cmd := strings.TrimSpace(entText(newE))
+                if cmd == "" {
+                        return
+                }
+                for _, ex := range store.State.QuickSnippets {
+                        if ex == cmd {
+                                logf("warn", "⚠ Такой сниппет уже есть")
+                                return
+                        }
+                }
+                store.State.QuickSnippets = append(store.State.QuickSnippets, cmd)
+                _ = store.Save()
+                newE.SetText("")
+                refill()
+                logf("ok", "💾 Сниппет добавлен (всего: %d)", len(store.State.QuickSnippets))
+        }
+        btnAdd.Connect("clicked", addSnippet)
+        newE.Connect("activate", addSnippet)
+        btnDel.Connect("clicked", func() {
+                cmd := pickSelected()
+                if cmd == "" {
+                        return
+                }
+                for i, ex := range store.State.QuickSnippets {
+                        if ex == cmd {
+                                store.State.QuickSnippets = append(store.State.QuickSnippets[:i], store.State.QuickSnippets[i+1:]...)
+                                _ = store.Save()
+                                refill()
+                                logf("ok", "🗑 Сниппет удалён")
+                                return
+                        }
+                }
+        })
+        insertSnippet := func() {
+                if cmd := pickSelected(); cmd != "" {
+                        cmdE.SetText(cmd)
+                }
+        }
+        btnIns.Connect("clicked", insertSnippet)
+        tv.Connect("button-press-event", func(_ *gtk.TreeView, ev *gdk.Event) bool {
+                eb := gdk.EventButtonNewFromEvent(ev)
+                if eb.Button() == 1 && eb.Type() == gdk.EVENT_2BUTTON_PRESS {
+                        insertSnippet()
+                        d.Response(gtk.RESPONSE_CLOSE)
+                        return true
+                }
+                return false
+        })
         box.ShowAll()
         d.Run()
 }

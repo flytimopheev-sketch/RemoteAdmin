@@ -22,7 +22,9 @@ type application struct {
         headerSub   *gtk.Label
         imgTheme    *gtk.Image
         pages       *gtk.Stack
-        execSplit   *gtk.Paned // вертикальный разделитель «страницы ↔ нижняя панель»
+        execSplit   *gtk.Paned   // вертикальный разделитель «страницы ↔ нижняя панель»
+        execBottom  *gtk.ScrolledWindow // v1.22.0: нижняя панель «Выполнение/Вывод/События» (для сворачивания)
+        panelBtn    *gtk.Button // v1.22.0: кнопка «Панель» в шапке (показать/скрыть)
         navBtns     map[string]*gtk.Button
         navIcons    map[string]*gtk.Image
         active      string
@@ -38,6 +40,33 @@ type application struct {
         repUI       *ReportsUI
         auditUI     *AuditUI
         pluginsUI   *PluginsUI
+}
+
+// setExecPanelVisible — сворачивание/разворачивание нижней панели
+// «Выполнение / Вывод / События» (v1.22.0, дорожная карта P1). Панель
+// занимала ~20% высоты на всех вкладках даже без активных запусков.
+func (a *application) setExecPanelVisible(v bool) {
+        if a.execBottom == nil {
+                return
+        }
+        a.execBottom.SetVisible(v)
+        if a.panelBtn != nil {
+                if v {
+                        a.panelBtn.SetLabel("▼ Панель")
+                        a.panelBtn.SetTooltipText("Скрыть нижнюю панель «Выполнение/Вывод/События»")
+                } else {
+                        a.panelBtn.SetLabel("▲ Панель")
+                        a.panelBtn.SetTooltipText("Показать нижнюю панель «Выполнение/Вывод/События»")
+                }
+        }
+}
+
+// execPanelVisible — текущее состояние панели.
+func (a *application) execPanelVisible() bool {
+        if a.execBottom == nil {
+                return true
+        }
+        return a.execBottom.GetVisible()
 }
 
 var app *application
@@ -585,7 +614,19 @@ func buildHeader() gtk.IWidget {
 
         interactive = append(interactive, btnTheme)
 
+        // v1.22.0 (дорожная карта, P1): кнопка «Панель» в шапке — свернуть
+        // нижнюю панель «Выполнение/Вывод/События», когда она не нужна:
+        // страницы становятся выше, а панель возвращается одним нажатием.
+        app.panelBtn = buttonNew("▼ Панель")
+        addClass(app.panelBtn, "flat")
+        app.panelBtn.SetTooltipText("Скрыть нижнюю панель «Выполнение/Вывод/События»")
+        app.panelBtn.Connect("clicked", func() {
+                app.setExecPanelVisible(!app.execPanelVisible())
+        })
+        interactive = append(interactive, app.panelBtn)
+
         right := boxNew(gtk.ORIENTATION_HORIZONTAL, 2)
+        right.PackStart(app.panelBtn, false, false, 0)
         right.PackStart(btnTheme, false, false, 0)
         h.PackEnd(right, false, false, 0)
 
@@ -732,6 +773,18 @@ func (a *application) activateNav(id string) {
                                 a.headerSub.SetText("— " + it.label)
                         }
                 }
+        }
+        // v1.22.0 (дорожная карта, P1): нижняя панель «Выполнение/Вывод/
+        // События» скрыта на разделах, где она дублирует основное окно
+        // (Журнал — там своя история, Аудит, Мониторинг), и показана там,
+        // где запускаются задачи. На Журнале она освобождала ~20% высоты.
+        switch id {
+        case "reports", "audit", "monitor", "plugins", "sched":
+                a.setExecPanelVisible(false)
+        case "multiterm":
+                a.setExecPanelVisible(false) // терминалы занимают всю высоту
+        default:
+                a.setExecPanelVisible(true)
         }
         if id == "sftp" && a.sftpUI != nil {
                 a.sftpUI.refreshHosts()
@@ -1029,6 +1082,7 @@ func buildApp(selftest bool) error {
         psc.SetMinContentHeight(160)
         psc.Add(app.pages)
         app.execSplit = makeVPaned("execbar", psc, esc, 460)
+        app.execBottom = esc // v1.22.0: панель можно свернуть (кнопка «Панель»)
         main.PackStart(app.execSplit, true, true, 0)
         content.PackStart(buildStatusBar(), false, false, 0)
 
