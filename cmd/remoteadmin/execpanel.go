@@ -59,7 +59,15 @@ type ExecPanel struct {
 var execPanel *ExecPanel
 
 // execStatusColor — цвет статуса словами.
+// v1.23.0: нейтральные цвета контрастные на ОБОИХ семействах тем —
+// «в ожидании»/«пропущено» #8b93a5 давали 3.08:1 на белом, #c9d1e3 — 1.53:1.
 func execStatusColor(s string) string {
+	neutral := "#8b93a5" // тёмная тема: 5.9:1 на панели
+	unknown := "#c9d1e3"
+	if isLight() {
+		neutral = "#5f6879" // светлая: ≥4.5:1 на белом
+		unknown = "#3a4150"
+	}
 	switch s {
 	case StSuccess:
 		return "#34d399"
@@ -68,13 +76,13 @@ func execStatusColor(s string) string {
 	case StRunning:
 		return "#60a5fa"
 	case StQueued:
-		return "#8b93a5"
+		return neutral
 	case StCancelled:
 		return "#fbbf24"
 	case StSkipped:
-		return "#8b93a5"
+		return neutral
 	}
-	return "#c9d1e3"
+	return unknown
 }
 
 func execStatusMarkup(s string) string {
@@ -88,7 +96,9 @@ func taskCellMarkup(t PlaybookTask, idx int) string {
 		cmd = cmd[:90] + "…"
 	}
 	title := fmt.Sprintf("%d. %s", idx+1, escapeMarkup(t.StepTitle()))
-	return title + "\n" + `<span font="Monospace 8.5" foreground="#8fa0c0">$ ` + escapeMarkup(cmd) + `</span>`
+	// v1.23.0: цвет команды из палитры темы (было #8fa0c0 — 2.64:1 на белом)
+	pth, _ := paletteOf(store.State.Settings.Theme)
+	return title + "\n" + `<span font="Monospace 8.5" foreground="` + pth.Dim + `">$ ` + escapeMarkup(cmd) + `</span>`
 }
 
 // ---------- дерево панели ----------
@@ -134,7 +144,7 @@ func buildExecPanel() gtk.IWidget {
 	// ---------- вкладка «Выполнение» ----------
 	exBox := boxNew(gtk.ORIENTATION_VERTICAL, 4)
 	exTop := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
-	p.progLbl = labelNew("Нет активных запусков")
+	p.progLbl = labelNew("Нет активных запусков — свернуть панель можно кнопкой «▼ Панель» в шапке")
 	p.progLbl.SetXAlign(0)
 	exTop.PackStart(p.progLbl, true, true, 0)
 	p.btnHist = buttonNew("История запусков")
@@ -368,7 +378,7 @@ func (p *ExecPanel) updateProgressLabel() {
 	s := p.viewing
 	if s == nil || p.viewLock {
 		if p.progLbl != nil {
-			p.progLbl.SetText("Нет активных запусков")
+			p.progLbl.SetText("Нет активных запусков — свернуть панель можно кнопкой «▼ Панель» в шапке")
 		}
 		return
 	}

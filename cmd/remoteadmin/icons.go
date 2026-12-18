@@ -373,6 +373,51 @@ var iconPainters = map[string]func(b *icoBuf){
                 b.polyline([][2]float64{{19.4, 15.6}, {4.6, 15.6}}, icoSW)
                 b.polyline([][2]float64{{7.8, 12.4}, {4.6, 15.6}, {7.8, 18.8}}, icoSW)
         },
+
+        // ---- v1.23.0: значки кнопок панели «Действия» (тот же линейный
+        // стиль Lucide/Feather — жалоба: «в кнопках нет иконок, приходится
+        // читать каждую подпись») ----
+
+        // диск (дисковые разделы): корпус + индикатор + штрих-линия
+        "disk": func(b *icoBuf) {
+                b.rrectStroke(3.0, 7.4, 18.0, 9.2, 2.2, icoSW)
+                b.circleFill(6.6, 12.0, 1.15)
+                b.cov(12.0, 12.0, 15.6, 12.0, 0.8)
+        },
+        // обновления: стрелка вниз в открытую коробку (доступны новые пакеты)
+        "updates": func(b *icoBuf) {
+                b.rrectStroke(3.4, 12.8, 17.2, 7.6, 2.0, icoSW)
+                b.cov(12, 3.0, 12, 10.2, 1.0)
+                b.polyline([][2]float64{{8.8, 7.2}, {12, 10.6}, {15.2, 7.2}}, 1.0)
+        },
+        // пользователь: голова + плечи (Кто входил)
+        "user": func(b *icoBuf) {
+                b.circleStroke(12, 8.4, 3.7, icoSW)
+                b.arc(12, 16.8, 5.8, 0.45, math.Pi-0.45, icoSW)
+        },
+        // перезагрузка: круговая стрелка (rotate-cw)
+        "restart": func(b *icoBuf) {
+                b.arc(12, 12, 6.8, 1.15, 6.0, icoSW)
+                b.triFill(18.4, 10.6, 15.8, 7.2, 20.6, 6.0)
+        },
+        // выключение: классический ⏻ — вертикаль в круге с разрывом сверху
+        "power": func(b *icoBuf) {
+                b.arc(12, 12.6, 7.0, 0.75, 2*math.Pi-0.75, icoSW)
+                b.cov(12, 3.2, 12, 11.4, 1.0)
+        },
+        // принтер: верхний лист, корпус с индикатором, выходной лист
+        "printer": func(b *icoBuf) {
+                b.rrectStroke(6.8, 2.8, 10.4, 4.2, 1.2, icoSW)
+                b.rrectStroke(3.2, 7.4, 17.6, 6.0, 1.8, icoSW)
+                b.circleFill(16.9, 10.4, 1.05)
+                b.rrectStroke(7.2, 13.8, 9.6, 7.2, 1.2, icoSW)
+        },
+        // глаз: миндалевидный контур из двух дуг + зрачок (показать пароль)
+        "eye": func(b *icoBuf) {
+                b.arc(12, 12, 8.0, 0.55, math.Pi-0.55, icoSW)
+                b.arc(12, 12, 8.0, math.Pi+0.55, 2*math.Pi-0.55, icoSW)
+                b.circleFill(12, 12, 2.5)
+        },
 }
 
 // iconRGBA renders an icon kind in the given hex color at given pixel size.
@@ -491,6 +536,34 @@ func setIcon(img *gtk.Image, kind, hexcolor string, size int) {
         if pb != nil {
                 img.SetFromPixbuf(pb)
         }
+}
+
+// ---- v1.23.0: реестр значков кнопок (панель «Действия», глаза паролей) —
+// перекрашиваются при смене темы. Жалоба: иконки кнопок не реагировали на
+// тему и могли остаться плохо видимыми. ----
+
+type uiIconRef struct {
+        img  *gtk.Image
+        kind string
+}
+
+var uiIcons []uiIconRef
+
+// registerIcon запоминает GtkImage для перекраски в refreshUIIcons().
+func registerIcon(img *gtk.Image, kind string) {
+        uiIcons = append(uiIcons, uiIconRef{img: img, kind: kind})
+}
+
+// refreshUIIcons перекрашивает зарегистрированные значки под текущую тему
+// (цвет текста — читаем на любом фоне; вызывается из applyTheme).
+func refreshUIIcons() {
+        p, _ := paletteOf(store.State.Settings.Theme)
+        col := p.Text
+        glibIdle(func() {
+                for _, r := range uiIcons {
+                        setIcon(r.img, r.kind, col, 14)
+                }
+        })
 }
 
 // setIconGrad installs a gradient-rendered icon (современный duotone).

@@ -136,6 +136,40 @@ func confirmDanger(parent *gtk.Window, action string, hosts int) bool {
         return confirmDialog(parent, text)
 }
 
+// confirmDangerAction — v1.23.0: подтверждение опасного действия с кнопкой
+// «ВЫКЛЮЧИТЬ/ПЕРЕЗАГРУЗИТЬ» в красном стиле; Enter/фокус по умолчанию —
+// «Отмена», случайное нажатие клавиши не приводит к действию. Применяется
+// для перезагрузки/выключения хостов.
+func confirmDangerAction(parent *gtk.Window, title, text, verb string) bool {
+        if parent == nil && app != nil {
+                parent = app.window
+        }
+        d, err := gtk.DialogNewWithButtons(title, parent, gtk.DIALOG_MODAL,
+                []interface{}{"Отмена", gtk.RESPONSE_CANCEL, verb, gtk.RESPONSE_OK})
+        if err != nil {
+                return confirmDialog(parent, text) // запасной путь
+        }
+        content, _ := d.GetContentArea()
+        lbl := labelNew(text)
+        lbl.SetLineWrap(true)
+        lbl.SetMarginTop(8)
+        lbl.SetMarginBottom(4)
+        lbl.SetMarginStart(10)
+        lbl.SetMarginEnd(10)
+        content.Add(lbl)
+        d.SetDefaultResponse(gtk.RESPONSE_CANCEL) // Enter = «Отмена»
+        if btn, err := d.GetWidgetForResponse(gtk.RESPONSE_OK); err == nil && btn != nil {
+                addClass(btn, "danger") // красная кнопка действия
+                if b, ok := btn.(*gtk.Button); ok {
+                        b.SetHExpand(true)
+                }
+        }
+        d.ShowAll()
+        r := d.Run()
+        d.Destroy()
+        return r == gtk.RESPONSE_OK
+}
+
 // confirmMassChange — отдельное подтверждение массовых изменений.
 // Пока галочка «Подтверждаю» не поставлена, кнопка запуска неактивна —
 // случайный Enter через такое подтверждение не проходит.
@@ -394,8 +428,10 @@ func showAboutDialog() {
                 lb.SetSizeRequest(64, -1)
                 logo = lb
         }
+        // v1.23.0: версия — цветом Dim из темы (было #8b93a5, 3.08:1 на белом)
+        pth, _ := paletteOf(store.State.Settings.Theme)
         t1 := labelNew("")
-        t1.SetMarkup("<span size=\"x-large\" weight=\"bold\">RemoteAdmin</span>\n<span foreground=\"#8b93a5\">версия " + AppVersion + " · РЕД ОС 8</span>")
+        t1.SetMarkup("<span size=\"x-large\" weight=\"bold\">RemoteAdmin</span>\n<span foreground=\"" + pth.Dim + "\">версия " + AppVersion + " · РЕД ОС 8</span>")
         t1.SetJustify(gtk.JUSTIFY_CENTER)
         desc := labelNew("Массовое управление хостами по SSH:\nплейбуки, шаблоны, цепочки, мониторинг,\nдвухпанельный SFTP и мульти-терминал.")
         addClass(desc, "ramuted")

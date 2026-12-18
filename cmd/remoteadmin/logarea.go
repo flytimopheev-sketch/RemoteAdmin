@@ -64,8 +64,13 @@ func newLogArea() (*LogArea, error) {
 			"foreground": color,
 		})
 	}
+	// v1.23.0: «приглушённый» цвет контрастный на обеих темах
+	logDim := "#8b93a5"
+	if isLight() {
+		logDim = "#5f6879"
+	}
 	buf.CreateTag("dim", map[string]interface{}{
-		"foreground": "#8b93a5",
+		"foreground": logDim,
 	})
 	// placeholder line
 	{

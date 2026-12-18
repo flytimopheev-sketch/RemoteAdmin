@@ -6,6 +6,7 @@ import (
         "path/filepath"
         "sort"
         "strings"
+        "time"
 
         "github.com/gotk3/gotk3/gdk"
         "github.com/gotk3/gotk3/glib"
@@ -29,17 +30,20 @@ type HostsUI struct {
         filter       string
         addEntry     *gtk.Entry
         lastGroup    string // последняя выбранная группа (для восстановления сессии)
+        ckSync       bool   // v1.23.0: защита от зацикливания при синхронизации чекбоксов
 }
 
 // host store columns
 const (
-        HCOL_STATUS = 0 // emoji badge
+        HCOL_STATUS = 0 // v1.23.0: Pango-markup «цветная точка» статуса
         HCOL_DISP   = 1 // «Хост»: имя (жирным) + IP — markup
         HCOL_IP     = 2 // реальный адрес (скрытая колонка)
         HCOL_GROUP  = 3 // группа (видимая)
-        HCOL_COLOR  = 4 // цвет статуса (скрытая)
-        HCOL_TAGS   = 5 // метки («#prod #web») — видимая
+        HCOL_COLOR  = 4 // цвет статуса (скрытая, для совместимости)
+        HCOL_TAGS   = 5 // метки (скрытая — показываются в подсказке строки)
         HCOL_FAV    = 6 // ★ избранное — видимая
+        HCOL_SEL    = 7 // v1.23.0: чекбокс выбора строки (bool, видимая первая)
+        HCOL_TIP    = 8 // v1.23.0: текст подсказки строки (статус/метки/среда)
 )
 
 // group store columns
@@ -206,11 +210,11 @@ func newHostsUI() *HostsUI {
         })
 
         // ===== middle: hosts =====
-        midCard, midBox := cardBox("Хосты")
+        midCard, midBox := cardBox("Список хостов")
 
         searchRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
         u.search, _ = gtk.SearchEntryNew()
-        u.search.SetPlaceholderText("Поиск хостов и групп (Ctrl+F)…")
+        u.search.SetPlaceholderText("Поиск: имя, адрес, группа, метка…")
         // v1.13.1: без width-chars минимальная ширина entry = ширина
         // всего placeholder (~490 px) — страница «Хосты» требовала 1355 px
         // и GtkStack обрезал ВСЕ вкладки при узком окне. 16 символов:
@@ -281,17 +285,64 @@ func newHostsUI() *HostsUI {
         selRow.PackStart(btnSelNone, false, false, 0)
         midBox.PackStart(selRow, false, false, 0)
 
-        u.hostTree, u.hostStore = makeHostTree()
-        hideCol(u.hostTree, HCOL_IP)
-        hideCol(u.hostTree, HCOL_COLOR)
+        u.hostTree, u.hostStore = makeHostTree(func(pathStr string) {
+                // v1.23.0: клик по чекбоксу = выделить/снять выделение строки —
+                // чекбоксы и подсветка строк всегда согласованы
+                m, ok := treeModelOf(u.hostTree)
+                if !ok {
+                        return
+                }
+                path, err := gtk.TreePathNewFromString(pathStr)
+                if err != nil {
+                        return
+                }
+                iter, err := m.GetIter(path)
+                if err != nil {
+                        return
+                }
+                sel, err2 := u.hostTree.GetSelection()
+                if err2 != nil {
+                        return
+                }
+                if sel.IterIsSelected(iter) {
+                        sel.UnselectIter(iter)
+                } else {
+                        sel.SelectIter(iter)
+                }
+        })
+        // v1.23.0: подсказка строки — статус/группа/среда/метки (раньше
+        // статус был виден только «маленькой точкой в колонке Группа»)
+        u.hostTree.Connect("query-tooltip", func(tv *gtk.TreeView, x, y int, kb bool, tip *gtk.Tooltip) bool {
+                path, _, _, _, ok := tv.GetPathAtPos(x, y)
+                if !ok || path == nil {
+                        return false
+                }
+                m, ok2 := treeModelOf(tv)
+                if !ok2 {
+                        return false
+                }
+                iter, err := m.GetIter(path)
+                if err != nil {
+                        return false
+                }
+                tipTxt := iterGetString(m, iter, HCOL_TIP)
+                if tipTxt == "" {
+                        return false
+                }
+                tip.SetMarkup(tipTxt)
+                tv.SetTooltipRow(tip, path)
+                return true
+        })
         // v1.22.0 (дорожная карта, P1): сортировка списка кликом по заголовкам
         // «Хост» (колонка 1) и «Группа» (колонка 3); повторный клик меняет
         // направление. Индикатор направления — стрелка в заголовке.
         u.sortCol, u.sortAsc = -1, true
         u.hostTree.SetHeadersClickable(true)
         u.hostTree.SetHeadersVisible(true)
-        sortTitles := map[int]string{1: "Хост", 3: "Группа"}
-        clickCol := map[int]int{1: 0, 3: 1} // индекс колонки дерева -> sortCol
+        // v1.23.0: позиции видимых колонок сместились (впереди чекбокс):
+        // 0=чекбокс, 1=статус, 2=Хост, 3=IP(скр.), 4=Группа, 5=цвет(скр.), 6=★
+        sortTitles := map[int]string{2: "Хост", 4: "Группа"}
+        clickCol := map[int]int{2: 0, 4: 1} // индекс колонки дерева -> sortCol
         ci := 0
         for c := u.hostTree.GetColumns(); c != nil; c = c.Next() {
                 col, ok := c.Data().(*gtk.TreeViewColumn)
@@ -317,8 +368,12 @@ func newHostsUI() *HostsUI {
         }
         selH, _ := u.hostTree.GetSelection()
         selH.SetMode(gtk.SELECTION_MULTIPLE)
-        // выбор хостов мгновенно отражается в строке цели плейбука
+        // выбор хостов мгновенно отражается в строке цели плейбука;
+        // v1.23.0: чекбоксы синхронизируются ПРЯМО (без glibIdle) — сигнал
+        // changed и так приходит в главном потоке, а отложенный запуск
+        // не срабатывает, пока main loop занят (autotest SelectAll)
         selH.Connect("changed", func() {
+                u.syncSelCheckboxes()
                 glibIdle(func() {
                         if app != nil && app.pbUI != nil {
                                 app.pbUI.refreshTargetLine()
@@ -413,13 +468,16 @@ func newHostsUI() *HostsUI {
         sh.SetVExpand(true)
         midBox.PackStart(sh, true, true, 0)
 
-        addRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 3)
+        addRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
         u.addEntry, _ = gtk.EntryNew()
         u.addEntry.SetWidthChars(8) // v1.13.2: компактный минимум ряда добавления
         u.addEntry.SetPlaceholderText("IP или список через запятую/пробел")
         addRow.PackStart(u.addEntry, true, true, 0)
+        // v1.23.0 (замечание дизайна): «Удалить рядом с Добавить легко нажать
+        // по ошибке». Порядок: поле → Добавить (главная, акцентная) → Изменить
+        // → Удалить (красная контурная, прижата к правому краю).
         btnAdd := buttonNew("Добавить")
-        btnAdd.GetStyleContext()
+        addClass(btnAdd, "suggested")
         btnAdd.Connect("clicked", func() { u.addFromEntry() })
         u.addEntry.Connect("activate", func() { u.addFromEntry() })
         btnEdit := buttonNew("Изменить")
@@ -433,10 +491,12 @@ func newHostsUI() *HostsUI {
                 u.editHostDialog(ips[0])
         })
         btnDel := buttonNew("Удалить")
+        addClass(btnDel, "destructive")
+        btnDel.SetTooltipText("Удалить выбранные хосты (с подтверждением)")
         btnDel.Connect("clicked", func() { u.deleteSelected() })
-        addRow.PackStart(btnEdit, false, false, 0)
         addRow.PackStart(btnAdd, false, false, 0)
-        addRow.PackStart(btnDel, false, false, 0)
+        addRow.PackStart(btnEdit, false, false, 0)
+        addRow.PackEnd(btnDel, false, false, 0)
         midBox.PackStart(addRow, false, false, 0)
 
         // ===== right: quick actions =====
@@ -456,7 +516,24 @@ func newHostsUI() *HostsUI {
         rsc.Add(rightBox)
         rightOuter.PackStart(rsc, true, true, 0)
 
+        // v1.23.0 (замечания дизайна): форма доступов перестроена — блоки
+        // «Вход», «Root (su)», «Ключ SSH» разделены подписями-секциями и
+        // отступами (поля «Пароль»/«Пароль root» и чекбокс больше не слипаются),
+        // у поля ключа появилась подпись, «глаза» — заметные кнопки с иконкой.
         credGrid := mkGrid()
+        credGrid.w.SetRowSpacing(7)
+        credGrid.w.SetColumnSpacing(8)
+        credCap := func(text string) *gtk.Label {
+                l := labelNew(text)
+                addClass(l, "actsec")
+                l.SetXAlign(0)
+                return l
+        }
+        credLbl := func(text string) *gtk.Label {
+                l := labelNew(text)
+                l.SetXAlign(1)
+                return l
+        }
         userE, _ := gtk.EntryNew()
         userE.SetWidthChars(12) // v1.13.2
         userE.SetPlaceholderText("Пользователь SSH")
@@ -466,82 +543,112 @@ func newHostsUI() *HostsUI {
         passE.SetVisibility(false)
         rootE, _ := gtk.EntryNew()
         rootE.SetWidthChars(12) // v1.13.2
-        rootE.SetPlaceholderText("Пароль root (su)")
+        rootE.SetPlaceholderText("Пароль root")
         rootE.SetVisibility(false)
         useRootC, _ := gtk.CheckButtonNewWithLabel("Повышать до root (su)")
         useRootC.SetActive(store.State.UseRoot)
         keyE, _ := gtk.EntryNew()
-        keyE.SetWidthChars(12) // v1.13.2
+        keyE.SetWidthChars(11) // v1.13.2
         keyE.SetPlaceholderText("Путь к SSH-ключу (опц.)")
         keyPassE, _ := gtk.EntryNew()
-        keyPassE.SetWidthChars(12) // v1.13.2
-        keyPassE.SetPlaceholderText("Пароль ключа (опц.)")
+        keyPassE.SetWidthChars(11) // v1.13.2
+        keyPassE.SetPlaceholderText("Пароль ключа")
         keyPassE.SetVisibility(false)
 
-        credGrid.attach(labelNew("Логин:"), 0, 0, 1, 1)
-        credGrid.attach(userE, 1, 0, 1, 1)
-        credGrid.attach(labelNew("Пароль:"), 0, 1, 1, 1)
-        credGrid.attach(passE, 1, 1, 1, 1)
-        credGrid.attach(useRootC, 1, 2, 1, 1)
-        credGrid.attach(labelNew("Root:"), 0, 3, 1, 1)
-        credGrid.attach(rootE, 1, 3, 1, 1)
-        credGrid.attach(labelNew("Ключ:"), 0, 4, 1, 1)
-        credGrid.attach(keyE, 1, 4, 1, 1)
-        credGrid.attach(keyPassE, 1, 5, 1, 1)
+        // ---- блок «Вход SSH» ----
+        credGrid.attach(credCap("ВХОД SSH"), 0, 0, 3, 1)
+        credGrid.attach(credLbl("Логин:"), 0, 1, 1, 1)
+        credGrid.attach(userE, 1, 1, 2, 1)
+        credGrid.attach(credLbl("Пароль:"), 0, 2, 1, 1)
+        credGrid.attach(passE, 1, 2, 1, 1)
+        // ---- блок «Root (su)» — отдельно от пароля пользователя ----
+        credGrid.attach(credCap("ROOT (SU)"), 0, 3, 3, 1)
+        credGrid.attach(useRootC, 1, 4, 2, 1)
+        credGrid.attach(credLbl("Пароль root:"), 0, 5, 1, 1)
+        credGrid.attach(rootE, 1, 5, 1, 1)
+        // ---- блок «Ключ SSH» — отдельно, с подписью у пароля ключа ----
+        credGrid.attach(credCap("КЛЮЧ SSH"), 0, 6, 3, 1)
+        credGrid.attach(credLbl("Ключ:"), 0, 7, 1, 1)
+        credGrid.attach(keyE, 1, 7, 1, 1)
+        credGrid.attach(credLbl("Пароль ключа:"), 0, 8, 1, 1)
+        credGrid.attach(keyPassE, 1, 8, 1, 1)
 
         // v1.15.0: путь к ключу можно выбрать через обзор файлов
         // (просьба: «путь к ssh-ключу выбрать через обзор или как?»)
+        // v1.23.0: кнопка больше не обрезается (кнопка с явным min-width,
+        // поле ключа сжимается первым)
         btnKeyBrowse := buttonNew("Обзор…")
         btnKeyBrowse.SetTooltipText("Выбрать файл приватного SSH-ключа (обычно ~/.ssh/id_ed25519 или ~/.ssh/id_rsa) через диалог открытия файлов")
+        btnKeyBrowse.SetHExpand(false)
         btnKeyBrowse.Connect("clicked", func() {
                 fn := fileChooser(app.window, "Выберите приватный SSH-ключ", gtk.FILE_CHOOSER_ACTION_OPEN, "")
                 if fn != "" {
                         keyE.SetText(fn)
                 }
         })
-        credGrid.attach(btnKeyBrowse, 2, 4, 1, 1)
+        credGrid.attach(btnKeyBrowse, 2, 7, 1, 1)
 
-        // v1.22.0 (дорожная карта, P1): «глаз» у каждого пароля — показать
-        // символы для проверки ввода; по умолчанию поле скрыто точками
+        // v1.22.0: «глаз» у каждого пароля. v1.23.0 (замечание дизайна:
+        // «глаза очень бледные и плохо заметны») — контурная иконка на
+        // кнопке с рамкой; пока пароль показан — акцентная рамка
         mkEye := func(e *gtk.Entry) *gtk.Button {
-                b := buttonNew("👁")
-                addClass(b, "flat")
+                b, _ := gtk.ButtonNew()
+                img, _ := gtk.ImageNew()
+                setIcon(img, "eye", currentPalette().Text, 14)
+                registerIcon(img, "eye")
+                b.Add(img)
+                addClass(b, "eyebtn")
                 b.SetTooltipText("Показать/скрыть пароль")
-                b.Connect("clicked", func() { e.SetVisibility(!e.GetVisibility()) })
+                b.Connect("clicked", func() {
+                        vis := !e.GetVisibility()
+                        e.SetVisibility(vis)
+                        if vis {
+                                addClass(b, "eyebtn-on")
+                        } else {
+                                removeClass(b, "eyebtn-on")
+                        }
+                })
                 return b
         }
-        credGrid.attach(mkEye(passE), 2, 1, 1, 1)
-        credGrid.attach(mkEye(rootE), 2, 3, 1, 1)
-        credGrid.attach(mkEye(keyPassE), 2, 5, 1, 1)
+        credGrid.attach(mkEye(passE), 2, 2, 1, 1)
+        credGrid.attach(mkEye(rootE), 2, 5, 1, 1)
+        credGrid.attach(mkEye(keyPassE), 2, 8, 1, 1)
 
-        // v1.22.0 (дорожная карта, P1): «Проверить подключение» — быстрая
-        // проверка доступности и авторизации по текущим доступам
-        btnCheckConn := buttonNew("Проверить подключение")
-        btnCheckConn.SetHAlign(gtk.ALIGN_CENTER)
-        addClass(btnCheckConn, "actbtn")
-        btnCheckConn.SetTooltipText("Проверить доступность порта SSH и авторизацию с текущими логином/паролем/ключом\nна выбранных хостах (или на всех, если ничего не отмечено)")
-        btnCheckConn.Connect("clicked", func() {
-                ips := u.selectedHosts()
-                if len(ips) == 0 {
-                        ips = u.targetHosts()
-                }
-                if len(ips) == 0 {
-                        warnDialog(app.window, "Список хостов пуст — добавьте хотя бы один адрес")
-                        return
-                }
-                logf("info", "🔎 Проверка подключения: %d хост(ов)", len(ips))
-                runPingAction(ips)
-        })
-        rightBox.PackStart(btnCheckConn, false, false, 0)
-
-        userE.SetText(store.State.Username)
-        keyE.SetText(store.State.KeyPath)
+        // v1.23.0 (замечание дизайна «нужно чётко показывать, сохраняются ли
+        // пароли и где»): постоянная подпись под формой — пароли не покидают
+        // этот компьютер и хранятся зашифрованными
+        credHint := labelNew("Пароли хранятся только на этом компьютере — зашифрованные AES-256-GCM в state.json. На хосты передаются только по SSH при подключении.")
+        addClass(credHint, "ramuted")
+        credHint.SetLineWrap(true)
+        credHint.SetXAlign(0)
+        credGrid.attach(credHint, 0, 9, 3, 1)
 
         rightBox.PackStart(credGrid.w, false, false, 0)
 
+        // v1.23.0 (замечание дизайна «кнопка „Сохранить доступы“ стоит
+        // отдельно и слабо связана с формой; нужна индикация несохранённых
+        // изменений»): рядом с кнопкой — индикатор изменений, кнопка —
+        // главная (suggested) и прижата к форме
+        saveRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
         saveCred := buttonNew("Сохранить доступы")
-        saveCred.SetHAlign(gtk.ALIGN_CENTER)
-        addClass(saveCred, "actbtn")
+        addClass(saveCred, "suggested")
+        dirtyLbl := labelNew("")
+        addClass(dirtyLbl, "dirtyhint")
+        saveRow.PackStart(saveCred, false, false, 0)
+        saveRow.PackStart(dirtyLbl, false, false, 0)
+        saveRow.SetHAlign(gtk.ALIGN_START)
+        credInit := false
+        markCredDirty := func() {
+                if credInit {
+                        dirtyLbl.SetText("● Есть несохранённые изменения")
+                }
+        }
+        userE.Connect("changed", markCredDirty)
+        passE.Connect("changed", markCredDirty)
+        rootE.Connect("changed", markCredDirty)
+        keyE.Connect("changed", markCredDirty)
+        keyPassE.Connect("changed", markCredDirty)
+        useRootC.Connect("toggled", markCredDirty)
         saveCred.Connect("clicked", func() {
                 store.State.Username = entText(userE)
                 store.SetPassword(entText(passE))
@@ -550,53 +657,123 @@ func newHostsUI() *HostsUI {
                 store.State.KeyPath = entText(keyE)
                 store.SetKeyPassphrase(entText(keyPassE))
                 _ = store.Save()
+                dirtyLbl.SetText("✓ Сохранено " + time.Now().Format("15:04"))
                 logf("ok", "💾 Доступы сохранены (пароли зашифрованы AES-GCM)")
         })
-        rightBox.PackStart(saveCred, false, false, 0)
+        rightBox.PackStart(saveRow, false, false, 0)
+        // предзаполнение ПОСЛЕ навешивания changed-обработчиков — при старте
+        // форма не должна помечаться «грязной»
+        userE.SetText(store.State.Username)
+        keyE.SetText(store.State.KeyPath)
+        credInit = true
 
         sep1, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)
         rightBox.PackStart(sep1, false, false, 2)
-
-        // v1.13.0 (жалоба: «кнопки очень крупные при увеличении окна»):
-        // кнопки быстрых действий больше не растягиваются на всю ширину
-        // карточки — фиксированная компактная ширина (.actbtn), сетка
-        // центрируется. Панель выглядит аккуратно при любом размере окна.
-        actGrid, _ := gtk.GridNew()
-        actGrid.SetRowSpacing(5)
-        actGrid.SetColumnSpacing(5)
-        actGrid.SetHAlign(gtk.ALIGN_CENTER)
-        mkAct := func(row, col, span int, label, tip string, fn func()) *gtk.Button {
-                b := buttonNew(label)
+        // v1.23.0: панель «Действия» сгруппирована по смыслу (замечание
+        // дизайна: «кнопки разбросаны без логики») — секции «Диагностика»,
+        // «Доступ и работа», «Копирование», «Опасные действия»; у каждой
+        // кнопки значок («в кнопках нет иконок, приходится читать каждую
+        // подпись»); «Скрипт…» больше не выглядит главной кнопкой (класс
+        // suggested снят — путались состояния «выбрано» и «главное»);
+        // опасные кнопки вынесены в отдельную секцию внизу.
+        mkActBtn := func(kind, label, tip string, fn func()) *gtk.Button {
+                b, _ := gtk.ButtonNew()
+                hb := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
+                img, _ := gtk.ImageNew()
+                setIcon(img, kind, currentPalette().Text, 14)
+                registerIcon(img, kind)
+                lbl := labelNew(label)
+                hb.PackStart(img, false, false, 0)
+                hb.PackStart(lbl, false, false, 0)
+                b.Add(hb)
                 b.SetTooltipText(tip)
                 addClass(b, "actbtn")
-                actGrid.Attach(b, col, row, span, 1)
                 b.Connect("clicked", func() { fn() })
                 return b
         }
-        mkAct(0, 0, 1, "Ping",
+        actSec := func(text string) *gtk.Label {
+                l := labelNew(text)
+                addClass(l, "actsec")
+                l.SetXAlign(0)
+                return l
+        }
+        mkSecGrid := func() *gtk.Grid {
+                g, _ := gtk.GridNew()
+                g.SetRowSpacing(5)
+                g.SetColumnSpacing(5)
+                g.SetHAlign(gtk.ALIGN_CENTER)
+                return g
+        }
+        put := func(g *gtk.Grid, row, col, span int, kind, label, tip string, fn func()) *gtk.Button {
+                b := mkActBtn(kind, label, tip, fn)
+                g.Attach(b, col, row, span, 1)
+                return b
+        }
+
+        // ---- Диагностика ----
+        rightBox.PackStart(actSec("ДИАГНОСТИКА"), false, false, 0)
+        diagGrid := mkSecGrid()
+        put(diagGrid, 0, 0, 1, "pulse", "Ping",
                 "Проверить доступность порта SSH (TCP 22) на выбранных хостах",
                 func() { runPingAction(u.selectedHosts()) })
-        mkAct(0, 1, 1, "Инфо о системе",
+        put(diagGrid, 0, 1, 1, "info", "Инфо о системе",
                 "ОС, ядро, CPU, память, диск и аптайм каждого выбранного хоста",
                 func() { runSysInfoAction(u.selectedHosts()) })
-        btnScript := mkAct(1, 0, 2, "Скрипт…",
-                "Выбрать скрипт, посмотреть его и подтвердить запуск на выбранных хостах",
-                func() { u.scriptRunDialog() })
-        addClass(btnScript, "suggested")
-        mkAct(2, 0, 1, "Диски",
+        put(diagGrid, 1, 0, 1, "user", "Кто входил",
+                "Последние входы (last) и кто в системе сейчас (who) на выбранных хостах",
+                func() { runLastAction(u.selectedHosts()) })
+        put(diagGrid, 1, 1, 1, "disk", "Диски",
                 "Заполненность файловых систем (df -h) на выбранных хостах",
                 func() { runDiskAction(u.selectedHosts()) })
-        mkAct(2, 1, 1, "Обновления",
+        put(diagGrid, 2, 0, 2, "updates", "Обновления",
                 "Проверить доступные обновления пакетов (dnf check-update) — без установки",
                 func() { runUpdatesAction(u.selectedHosts()) })
-        mkAct(3, 0, 1, "Терминалы",
+        // v1.22.0: «Проверить подключение» — проверка доступности И авторизации
+        put(diagGrid, 3, 0, 2, "bolt", "Проверить подключение",
+                "Проверить доступность порта SSH и авторизацию с текущими логином/паролем/ключом\nна выбранных хостах (или на всех, если ничего не отмечено)",
+                func() {
+                        ips := u.selectedHosts()
+                        if len(ips) == 0 {
+                                ips = u.targetHosts()
+                        }
+                        if len(ips) == 0 {
+                                warnDialog(app.window, "Список хостов пуст — добавьте хотя бы один адрес")
+                                return
+                        }
+                        logf("info", "🔎 Проверка подключения: %d хост(ов)", len(ips))
+                        runPingAction(ips)
+                })
+        rightBox.PackStart(diagGrid, false, false, 0)
+
+        // ---- Доступ и работа ----
+        rightBox.PackStart(actSec("ДОСТУП И РАБОТА"), false, false, 0)
+        accGrid := mkSecGrid()
+        put(accGrid, 0, 0, 1, "term", "Терминалы",
                 "Перейти к мульти-терминалам: текущее выделение хостов будет подключено",
                 func() { app.activateNav("multiterm") })
-        mkAct(3, 1, 1, "SFTP",
+        put(accGrid, 0, 1, 1, "folder", "SFTP",
                 "Открыть двухпанельный файловый менеджер для обмена файлами с хостами",
                 func() { app.activateNav("sftp") })
-        // v1.15.0: новые действия по просьбе «какие ещё функции можно добавить»
-        mkAct(4, 0, 1, "Копировать IP",
+        put(accGrid, 1, 0, 2, "play", "Скрипт…",
+                "Выбрать скрипт, посмотреть его и подтвердить запуск на выбранных хостах",
+                func() { u.scriptRunDialog() })
+        // v1.21.0: кнопка «Принтеры» — окно system-config-printer выбранного
+        // хоста открывается на ЭТОМ компьютере (SSH X11-форвардинг, как
+        // ssh -Y). Одно нажатие вместо: ssh -Y admin@хост → «yes» → su →
+        // system-config-printer.
+        put(accGrid, 2, 0, 2, "printer", "Принтеры",
+                "Открыть окно настройки принтеров (system-config-printer) выбранного\n"+
+                        "хоста на ЭТОМ компьютере через SSH X11-форвардинг — то же, что\n"+
+                        "ssh -Y admin@хост, su и запуск вручную, но одним нажатием.\n"+
+                        "Нужен один выбранный хост; при включённом root-режиме окно\n"+
+                        "открывается с правами root (пароль su передаётся автоматически).",
+                func() { runPrinterAction(u.selectedHosts()) })
+        rightBox.PackStart(accGrid, false, false, 0)
+
+        // ---- Копирование ----
+        rightBox.PackStart(actSec("КОПИРОВАНИЕ"), false, false, 0)
+        cpGrid := mkSecGrid()
+        put(cpGrid, 0, 0, 1, "copy", "Копировать IP",
                 "Скопировать адреса выбранных хостов в буфер обмена (для писем, документации, inventory)",
                 func() {
                         ips := u.selectedHosts()
@@ -610,34 +787,8 @@ func newHostsUI() *HostsUI {
                                 app.setStatus(fmt.Sprintf("Скопировано: %d IP", len(ips)))
                         }
                 })
-        mkAct(4, 1, 1, "Кто входил",
-                "Последние входы (last) и кто в системе сейчас (who) на выбранных хостах",
-                func() { runLastAction(u.selectedHosts()) })
-        // v1.22.0 (дорожная карта, P0): опасные действия выделены красным
-        // стилем — их видно с первого взгляда и нельзя перепутать с
-        // безобидными кнопками
-        btnReboot := mkAct(5, 0, 1, "Перезагрузка",
-                "Аккуратная перезагрузка выбранных хостов (shutdown -r now, с подтверждением)",
-                func() { u.powerAction("reboot") })
-        addClass(btnReboot, "danger")
-        btnPoweroff := mkAct(5, 1, 1, "Выключение",
-                "Аккуратное выключение выбранных хостов (shutdown -h now, с подтверждением)",
-                func() { u.powerAction("poweroff") })
-        addClass(btnPoweroff, "danger")
-        // v1.21.0: кнопка «Принтеры» — окно system-config-printer выбранного
-        // хоста открывается на ЭТОМ компьютере (SSH X11-форвардинг, как
-        // ssh -Y). Одно нажатие вместо: ssh -Y admin@хост → «yes» → su →
-        // system-config-printer.
-        mkAct(6, 0, 2, "Принтеры",
-                "Открыть окно настройки принтеров (system-config-printer) выбранного\n"+
-                        "хоста на ЭТОМ компьютере через SSH X11-форвардинг — то же, что\n"+
-                        "ssh -Y admin@хост, su и запуск вручную, но одним нажатием.\n"+
-                        "Нужен один выбранный хост; при включённом root-режиме окно\n"+
-                        "открывается с правами root (пароль su передаётся автоматически).",
-                func() { runPrinterAction(u.selectedHosts()) })
-        // v1.22.0 (дорожная карта, P2): копирование имён выбранных хостов —
-        // для писем, документации и списков (рядом с «Копировать IP»)
-        mkAct(7, 0, 2, "Копировать имя",
+        // v1.22.0: копирование имён выбранных хостов — для писем и документации
+        put(cpGrid, 0, 1, 1, "copy", "Копировать имя",
                 "Скопировать имена выбранных хостов (как в списке) в буфер обмена",
                 func() {
                         ips := u.selectedHosts()
@@ -659,7 +810,22 @@ func newHostsUI() *HostsUI {
                                 app.setStatus(fmt.Sprintf("Скопировано: %d имён", len(names)))
                         }
                 })
-        rightBox.PackStart(actGrid, false, false, 0)
+        rightBox.PackStart(cpGrid, false, false, 0)
+
+        // ---- Опасные действия (v1.22.0 красные; v1.23.0 — отдельная секция
+        // с «черепной» подписью внизу карточки, подальше от обычных кнопок,
+        // и двойным подтверждением — случайный клик не проходит) ----
+        rightBox.PackStart(actSec("ОПАСНЫЕ ДЕЙСТВИЯ"), false, false, 0)
+        pwGrid := mkSecGrid()
+        btnReboot := put(pwGrid, 0, 0, 1, "restart", "Перезагрузка",
+                "Аккуратная перезагрузка выбранных хостов (shutdown -r now, с подтверждением)",
+                func() { u.powerAction("reboot") })
+        addClass(btnReboot, "danger")
+        btnPoweroff := put(pwGrid, 0, 1, 1, "power", "Выключение",
+                "Аккуратное выключение выбранных хостов (shutdown -h now, с подтверждением)",
+                func() { u.powerAction("poweroff") })
+        addClass(btnPoweroff, "danger")
+        rightBox.PackStart(pwGrid, false, false, 0)
 
         // v1.15.0: история быстрых команд ВИДНА — кнопка «История» рядом с
         // полем; команды сохраняются между сеансами (state.json).
@@ -813,38 +979,78 @@ func makeTreeM(titles []string, types []glib.Type, markupCols map[int]bool) (*gt
         return tv, store
 }
 
-// makeHostTree — дерево списка хостов: markup-имя + скрытые колонки
-// адреса и цвета статуса (foreground привязан только здесь).
-func makeHostTree() (*gtk.TreeView, *gtk.ListStore) {
+// makeHostTree — дерево хостов.
+// v1.23.0 (замечания дизайна):
+//   * ПЕРВОЙ визуальной колонкой идёт чекбокс (CellRendererToggle) —
+//     «для хостов нет чекбоксов», а кнопки «Выбрать все»/«Снять выделение»
+//     без чекбоксов выглядели «висящими». Чекбокс — зеркало GTK-выделения:
+//     клик по чекбоксу меняет выделение строки, любое выделение — чекбокс.
+//   * Колонка статуса — Pango-markup с цветной точкой (раньше цвет был
+//     привязан к скрытой колонке и точка всегда была серой).
+//   * Колонка «Метки» убрана из списка (была почти пустой и занимала
+//     место) — метки видны в подсказке строки и по-прежнему в поиске.
+//   * Подсказка строки: статус + группа + среда + метки (query-tooltip).
+// Визуальные позиции колонок: 0=чекбокс, 1=статус, 2=Хост, 3=IP(скр.),
+// 4=Группа, 5=цвет(скр.), 6=★. Эти индексы используют клики сортировки.
+func makeHostTree(onToggle func(path string)) (*gtk.TreeView, *gtk.ListStore) {
         tv, err := gtk.TreeViewNew()
         if err != nil {
                 return nil, nil
         }
         st, err := gtk.ListStoreNew(glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING,
-                glib.TYPE_STRING, glib.TYPE_STRING)
+                glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_BOOLEAN, glib.TYPE_STRING)
         if err != nil {
                 return nil, nil
         }
         tv.SetModel(st)
         tv.SetHeadersVisible(true)
-        titles := []string{"", "Хост", "", "Группа", "", "Метки", ""}
-        for i, t := range titles {
+        // порядок и заголовки ВИДИМЫХ колонок (HCOL_TAGS(5) без колонки —
+        // метки видны в подсказке строки); явный индекс колонки модели у
+        // каждой видимой колонки — чтобы не сбиться после удаления «Метки»
+        type hcol struct {
+                store  int
+                title  string
+                markup bool
+        }
+        cols := []hcol{
+                {HCOL_STATUS, "", true},  // цветная точка статуса
+                {HCOL_DISP, "Хост", true},
+                {HCOL_IP, "", false},
+                {HCOL_GROUP, "Группа", true},
+                {HCOL_COLOR, "", false},
+                {HCOL_FAV, "", false},
+        }
+        for _, t := range cols {
                 col, _ := gtk.TreeViewColumnNew()
-                col.SetTitle(t)
+                col.SetTitle(t.title)
                 cell, _ := gtk.CellRendererTextNew()
                 col.PackStart(cell, true)
-                switch {
-                case i == HCOL_DISP:
-                        col.AddAttribute(cell, "markup", i)
+                if t.markup {
+                        col.AddAttribute(cell, "markup", t.store)
+                } else {
+                        col.AddAttribute(cell, "text", t.store)
+                }
+                if t.store == HCOL_DISP {
                         col.SetExpand(true)
-                case i == HCOL_GROUP:
-                        col.AddAttribute(cell, "markup", i)
-                case i == HCOL_COLOR:
-                        col.AddAttribute(cell, "foreground", i)
-                default:
-                        col.AddAttribute(cell, "text", i)
                 }
                 tv.AppendColumn(col)
+        }
+        hideCol(tv, HCOL_IP)   // позиция 2 на момент вызова
+        hideCol(tv, HCOL_COLOR) // позиция 4
+        // чекбокс выбора — вставляется ПЕРВОЙ колонкой после скрытия служебных
+        tog, err := gtk.CellRendererToggleNew()
+        if err == nil && tog != nil {
+                tog.SetActivatable(true)
+                togCol, _ := gtk.TreeViewColumnNew()
+                togCol.SetTitle("")
+                togCol.PackStart(tog, false)
+                togCol.AddAttribute(tog, "active", HCOL_SEL)
+                tog.Connect("toggled", func(_ *gtk.CellRendererToggle, pathStr string) {
+                        if onToggle != nil {
+                                onToggle(pathStr)
+                        }
+                })
+                tv.InsertColumn(togCol, 0)
         }
         return tv, st
 }
@@ -919,10 +1125,11 @@ func (u *HostsUI) refreshGroups() {
 }
 
 // updateSortTitles обновляет заголовки «Хост»/«Группа» стрелкой направления
-// сортировки (v1.22.0).
+// сортировки (v1.22.0; v1.23.0 — позиции видимых колонок 2 и 4, вперёд
+// добавлены чекбокс и markup-статус).
 func (u *HostsUI) updateSortTitles() {
-        names := map[int]string{1: "Хост", 3: "Группа"}
-        cols := map[int]int{1: 0, 3: 1}
+        names := map[int]string{2: "Хост", 4: "Группа"}
+        cols := map[int]int{2: 0, 4: 1}
         ci := 0
         for c := u.hostTree.GetColumns(); c != nil; c = c.Next() {
                 col, ok := c.Data().(*gtk.TreeViewColumn)
@@ -1010,9 +1217,14 @@ func (u *HostsUI) refreshHostList() {
                         continue
                 }
                 emoji, color := statusView(h.Status)
+                // v1.23.0: статус — ЦВЕТНАЯ точка markup'ом (раньше цвет
+                // писался в скрытую колонку, и точка всегда была серой)
+                statusMk := fmt.Sprintf("<span foreground=\"%s\" size=\"larger\">%s</span>", color, emoji)
+                statusW := statusWord(h.Status)
+                pth, _ := paletteOf(store.State.Settings.Theme)
                 disp := xmlEscapeStr(h.DisplayName())
                 if strings.TrimSpace(h.Name) != "" {
-                        disp = "<b>" + disp + "</b>  <span size=\"smaller\" foreground=\"#8b93a5\">" + xmlEscapeStr(h.IP) + "</span>"
+                        disp = "<b>" + disp + "</b>  <span size=\"smaller\" foreground=\"" + pth.Dim + "\">" + xmlEscapeStr(h.IP) + "</span>"
                 }
                 if h.Fav {
                         disp = "★ " + disp
@@ -1029,9 +1241,20 @@ func (u *HostsUI) refreshHostList() {
                 // группа подсвечивается тем же цветом, что и в списке групп слева
                 groupMk := fmt.Sprintf("<span foreground=\"%s\" size=\"smaller\">● %s</span>",
                         groupColor(h.Group), xmlEscapeStr(h.Group))
+                // v1.23.0: подсказка строки — статус, группа, среда, метки
+                tip := fmt.Sprintf("<b>%s</b> (%s) · Статус: %s · Группа: %s",
+                        xmlEscapeStr(h.DisplayName()), xmlEscapeStr(h.IP), statusW, xmlEscapeStr(h.Group))
+                if h.Env != "" {
+                        tip += " · Среда: " + xmlEscapeStr(h.Env)
+                }
+                if tags != "" {
+                        tip += "\nМетки: " + xmlEscapeStr(tags)
+                }
+                tip += fmt.Sprintf("\n<i>Чекбокс — отметить хост, двойной клик — изменить</i>")
                 iter := u.hostStore.Append()
-                _ = u.hostStore.Set(iter, []int{HCOL_STATUS, HCOL_DISP, HCOL_IP, HCOL_GROUP, HCOL_COLOR, HCOL_TAGS, HCOL_FAV},
-                        []interface{}{emoji, disp, h.IP, groupMk, color, tags, map[bool]string{true: "★", false: ""}[h.Fav]})
+                _ = u.hostStore.Set(iter,
+                        []int{HCOL_STATUS, HCOL_DISP, HCOL_IP, HCOL_GROUP, HCOL_COLOR, HCOL_TAGS, HCOL_FAV, HCOL_SEL, HCOL_TIP},
+                        []interface{}{statusMk, disp, h.IP, groupMk, color, tags, map[bool]string{true: "★", false: ""}[h.Fav], false, tip})
         }
         if len(selIPs) > 0 {
                 u.selectHostsByIP(selIPs)
@@ -1062,6 +1285,31 @@ func (u *HostsUI) selectHostsByIP(ips []string) {
                 if want[iterGetString(m, iter, HCOL_IP)] {
                         sel.SelectIter(iter)
                 }
+                ok2 = m.IterNext(iter)
+        }
+}
+
+// syncSelCheckboxes — v1.23.0: чекбоксы выбора — зеркало GTK-выделения.
+// Вызывается из сигнала selection "changed": любая смена выделения (клик,
+// Ctrl+A, Esc, программное selectHostsByIP) обновляет чекбоксы всех строк.
+func (u *HostsUI) syncSelCheckboxes() {
+        if u.hostTree == nil || u.hostStore == nil || u.ckSync {
+                return
+        }
+        sel, err := u.hostTree.GetSelection()
+        if err != nil {
+                return
+        }
+        m, ok := treeModelOf(u.hostTree)
+        if !ok {
+                return
+        }
+        u.ckSync = true
+        defer func() { u.ckSync = false }()
+        iter, ok2 := m.GetIterFirst()
+        for ok2 {
+                checked := sel.IterIsSelected(iter)
+                _ = u.hostStore.SetValue(iter, HCOL_SEL, checked)
                 ok2 = m.IterNext(iter)
         }
 }
@@ -1098,6 +1346,29 @@ func statusView(status string) (string, string) {
                 return "◐", "#60a5fa"
         }
         return "○", "#667089"
+}
+
+// statusWord — слово-описание статуса для подсказок строки (v1.23.0).
+func statusWord(status string) string {
+        return map[string]string{
+                "ok": "Онлайн", "fail": "Недоступен", "warn": "Есть замечания",
+                "run": "В работе", "": "Не проверялся",
+        }[status]
+}
+
+// setStatusWord заменяет «Статус: X» в сохранённой подсказке строки
+// (updateStatusRow не перезаливает список — правит только подсказку).
+func setStatusWord(tip, status string) string {
+        idx := strings.Index(tip, "Статус: ")
+        if idx < 0 {
+                return tip
+        }
+        rest := tip[idx+len("Статус: "):]
+        end := strings.Index(rest, " ·")
+        if end < 0 {
+                return tip
+        }
+        return tip[:idx] + "Статус: " + statusWord(status) + rest[end:]
 }
 
 func (u *HostsUI) selectedGroup() (string, bool) {
@@ -1454,8 +1725,13 @@ func (u *HostsUI) updateStatusRow(ip, status string) {
                 for ok2 {
                         if iterGetString(m, iter, HCOL_IP) == ip {
                                 emoji, color := statusView(status)
-                                _ = u.hostStore.SetValue(iter, HCOL_STATUS, emoji)
+                                // v1.23.0: цветная точка markup'ом + обновление подсказки
+                                mk := fmt.Sprintf("<span foreground=\"%s\" size=\"larger\">%s</span>", color, emoji)
+                                _ = u.hostStore.SetValue(iter, HCOL_STATUS, mk)
                                 _ = u.hostStore.SetValue(iter, HCOL_COLOR, color)
+                                if tip := iterGetString(m, iter, HCOL_TIP); tip != "" {
+                                        _ = u.hostStore.SetValue(iter, HCOL_TIP, setStatusWord(tip, status))
+                                }
                                 return
                         }
                         ok2 = m.IterNext(iter)
@@ -1474,8 +1750,11 @@ func (u *HostsUI) resetAllStatus() {
                 }
                 iter, ok2 := m.GetIterFirst()
                 for ok2 {
-                        _ = u.hostStore.SetValue(iter, HCOL_STATUS, "○")
+                        _ = u.hostStore.SetValue(iter, HCOL_STATUS, "<span foreground=\"#667089\" size=\"larger\">○</span>")
                         _ = u.hostStore.SetValue(iter, HCOL_COLOR, "#667089")
+                        if tip := iterGetString(m, iter, HCOL_TIP); tip != "" {
+                                _ = u.hostStore.SetValue(iter, HCOL_TIP, setStatusWord(tip, ""))
+                        }
                         ok2 = m.IterNext(iter)
                 }
         })
@@ -1862,7 +2141,10 @@ func (u *HostsUI) powerAction(mode string) {
                 return
         }
         text := fmt.Sprintf("%s %d хост(ов)?\n\n%s\n\nСоединения будут потеряны до включения машин.", verb, len(ips), strings.Join(ips, ", "))
-        if !confirmDialog(app.window, text) {
+        // v1.23.0 (замечание дизайна «опасные действия не защищены от
+        // случайного нажатия»): отдельный диалог с красной кнопкой действия,
+        // Enter по умолчанию = «Отмена»; после него — массовый guard.
+        if !confirmDangerAction(app.window, taskName, text, verb) {
                 return
         }
         if !massGuard(ips, verb+" ("+cmd+")", 1) {

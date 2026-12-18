@@ -110,6 +110,11 @@ func cardBox(title string) (*gtk.Frame, *gtk.Box) {
                 addClass(t, "ratitle")
                 t.SetXAlign(0)
                 b.PackStart(t, false, false, 0)
+                // v1.23.0 (замечание дизайна): «три колонки разделены слабо,
+                // нужны явные заголовки панелей» — под заголовком каждой
+                // карточки идёт тонкий разделитель во всю ширину
+                sep, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)
+                b.PackStart(sep, false, false, 0)
         }
         f.Add(b)
         return f, b
@@ -466,14 +471,17 @@ func restorePanedPositions() {
                         pos := store.State.Session.panedPos(r.name)
                         if pos <= 0 {
                                 pos = r.def
-                                // Нижняя панель «Выполнение/Вывод/События»: по умолчанию
-                                // ей отдаётся ~260 px, остальное — рабочая вкладка.
+                                // Нижняя панель «Выполнение/Вывод/События»: v1.22.0 отдавал
+                                // ей ~260 px даже без активных запусков. v1.23.0
+                                // (замечание дизайна «нижняя панель занимает много места и
+                                // почти пуста»): по умолчанию ~200 px; свернуть можно
+                                // кнопкой «▼ Панель» в шапке.
                                 if r.name == "execbar" && app != nil && app.window != nil {
                                         _, wh := app.window.GetSize()
                                         if wh >= 700 {
-                                                pos = wh - 260
+                                                pos = wh - 200
                                         } else {
-                                                pos = wh * 2 / 3
+                                                pos = wh * 3 / 4
                                         }
                                 }
                         }
@@ -1068,7 +1076,7 @@ func buildApp(selftest bool) error {
         execW := buildExecBar()
         esc, _ := gtk.ScrolledWindowNew(nil, nil)
         esc.SetPolicy(gtk.POLICY_NEVER, gtk.POLICY_AUTOMATIC)
-        esc.SetMinContentHeight(100)
+        esc.SetMinContentHeight(90)
         esc.Add(execW)
         // Страницы оборачиваются в прокрутку: иначе минимальный размер
         // контента раздувает окно выше экрана (на Windows-ноутбуках

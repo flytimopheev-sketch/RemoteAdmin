@@ -90,6 +90,30 @@ func rowCount(st *gtk.ListStore) int {
         return n
 }
 
+// u_selCheckboxCount — v1.23.0: число строк списка хостов, у которых
+// чекбокс-колонка (HCOL_SEL) равна want. Гарантирует согласованность
+// чекбоксов с GTK-выделением.
+func u_selCheckboxCount(st *gtk.ListStore, want bool) int {
+        if st == nil {
+                return 0
+        }
+        m := st.ToTreeModel()
+        n := 0
+        iter, ok := m.GetIterFirst()
+        for ok {
+                v, err := m.GetValue(iter, HCOL_SEL)
+                if err == nil && v != nil {
+                    if bv, e := v.GoValue(); e == nil {
+                            if b, ok2 := bv.(bool); ok2 && b == want {
+                                    n++
+                            }
+                    }
+                }
+                ok = m.IterNext(iter)
+        }
+        return n
+}
+
 func runAutotestSuite() {
         // ---------- fake ssh host ----------
         srv, err := startFakeSSHServer("autouser", "autotest-pass")
@@ -458,6 +482,43 @@ func runAutotestSuite() {
                 glibIdle(func() { app.hostsUI.search.SetText("") })
                 time.Sleep(80 * time.Millisecond)
                 return atWant(n == 1, "фильтр должен оставить 1 строку, показано %d", n)
+        })
+
+        // v1.23.0: чекбоксы выбора — зеркало GTK-выделения; «Выбрать все» и
+        // «Снять выделение» синхронизируют колонку-чекбокс (HCOL_SEL)
+        atCheck("ui: чекбоксы выбора хостов", func() error {
+                done := make(chan struct{})
+                var selAll, selNone, selCount int
+                go func() {
+                        glibIdle(func() {
+                                defer close(done)
+                                if sel, e := app.hostsUI.hostTree.GetSelection(); e == nil {
+                                        sel.SelectAll()
+                                }
+                                selCount = rowCount(app.hostsUI.hostStore)
+                                selAll = u_selCheckboxCount(app.hostsUI.hostStore, true)
+                                if sel, e := app.hostsUI.hostTree.GetSelection(); e == nil {
+                                        sel.UnselectAll()
+                                }
+                                selNone = u_selCheckboxCount(app.hostsUI.hostStore, false)
+                        })
+                        <-done
+                }()
+                select {
+                case <-time.After(2 * time.Second):
+                        return fmt.Errorf("чекбоксы: зависло")
+                case <-done:
+                }
+                if selCount == 0 {
+                        return fmt.Errorf("список хостов пуст")
+                }
+                if selAll != selCount {
+                        return fmt.Errorf("после «Выбрать все» чекбоксов=%d, строк=%d", selAll, selCount)
+                }
+                if selNone != selCount {
+                        return fmt.Errorf("после «Снять выделение» НЕотмеченных=%d, строк=%d", selNone, selCount)
+                }
+                return nil
         })
 
         atCheck("ui: sftp-список хостов", func() error {
