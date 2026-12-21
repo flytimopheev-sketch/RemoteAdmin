@@ -40,6 +40,7 @@ type application struct {
         repUI       *ReportsUI
         auditUI     *AuditUI
         pluginsUI   *PluginsUI
+        panelsUI    *PanelsUI
 }
 
 // setExecPanelVisible — сворачивание/разворачивание нижней панели
@@ -661,6 +662,7 @@ var navItems = []navItem{
         {"sched", "Планировщик", "clock"},
         {"monitor", "Мониторинг", "pulse"},
         {"plugins", "Плагины", "plugin"},
+        {"panels", "Веб-панели", "globe"},
         {"sftp", "SFTP", "folder"},
         {"multiterm", "Терминалы", "term"},
         {"reports", "Журнал", "doc"},
@@ -787,7 +789,7 @@ func (a *application) activateNav(id string) {
         // (Журнал — там своя история, Аудит, Мониторинг), и показана там,
         // где запускаются задачи. На Журнале она освобождала ~20% высоты.
         switch id {
-        case "reports", "audit", "monitor", "plugins", "sched":
+        case "reports", "audit", "monitor", "plugins", "sched", "panels":
                 a.setExecPanelVisible(false)
         case "multiterm":
                 a.setExecPanelVisible(false) // терминалы занимают всю высоту
@@ -830,6 +832,10 @@ func (a *application) activateNav(id string) {
         case "plugins":
                 if a.pluginsUI != nil {
                         a.pluginsUI.refresh()
+                }
+        case "panels":
+                if a.panelsUI != nil {
+                        a.panelsUI.refresh()
                 }
         }
 }
@@ -1120,6 +1126,8 @@ func buildApp(selftest bool) error {
         app.pages.AddNamed(app.auditUI.widget, "audit")
         app.pluginsUI = newPluginsUI()
         app.pages.AddNamed(app.pluginsUI.widget, "plugins")
+        app.panelsUI = newPanelsUI()
+        app.pages.AddNamed(app.panelsUI.widget, "panels")
 
         app.activateNav("hosts")
         // восстановление последней сессии: геометрия окна, активная вкладка,

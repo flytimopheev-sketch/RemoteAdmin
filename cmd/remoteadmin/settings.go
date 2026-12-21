@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gotk3/gotk3/glib"
 	"github.com/gotk3/gotk3/gtk"
@@ -150,6 +151,147 @@ func showSettingsDialog() {
 	grid2.attach(massSpin, 1, row2, 1, 1)
 	row2++
 	sshPage.PackStart(grid2.w, false, false, 4)
+
+	// ---------- страница: Администрирование (v1.24.0, пункт 1 remote.txt) ----------
+	// Логин, пароли root/ключа и SSH-ключ убраны с главного экрана
+	// («чтобы не светился на экране») и собраны здесь. Значения те же,
+	// что и раньше: store.State.Username/Password/RootPass/KeyPath/UseRoot.
+	adminPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
+	adminPage.SetMarginStart(12)
+	adminPage.SetMarginEnd(12)
+	adminPage.SetMarginTop(8)
+	adminPage.SetMarginBottom(8)
+
+	addSection(adminPage, "Доступ к хостам (SSH)")
+	adminIntro := labelNew("Эти данные раньше показывались на вкладке «Хосты». Теперь они собраны здесь — " +
+		"на главном экране больше не видно логинов, паролей и ключей. Значения применяются ко всем " +
+		"подключениям: терминалы, SFTP, команды, сценарии.")
+	aisc, _ := adminIntro.GetStyleContext()
+	aisc.AddClass("ramuted")
+	adminIntro.SetXAlign(0)
+	adminIntro.SetLineWrap(true)
+	adminPage.PackStart(adminIntro, false, false, 0)
+
+	adGrid := mkGrid()
+	adGrid.w.SetRowSpacing(7)
+	adGrid.w.SetColumnSpacing(8)
+	adLbl := func(text string) *gtk.Label {
+		l := labelNew(text)
+		l.SetXAlign(1)
+		return l
+	}
+	adUserE, _ := gtk.EntryNew()
+	adUserE.SetWidthChars(24)
+	adUserE.SetPlaceholderText("Пользователь SSH")
+	adPassE, _ := gtk.EntryNew()
+	adPassE.SetWidthChars(24)
+	adPassE.SetPlaceholderText("Пароль")
+	adPassE.SetVisibility(false)
+	adRootE, _ := gtk.EntryNew()
+	adRootE.SetWidthChars(24)
+	adRootE.SetPlaceholderText("Пароль root")
+	adRootE.SetVisibility(false)
+	adUseRootC, _ := gtk.CheckButtonNewWithLabel("Повышать до root (su)")
+	adUseRootC.SetActive(store.State.UseRoot)
+	adKeyE, _ := gtk.EntryNew()
+	adKeyE.SetWidthChars(22)
+	adKeyE.SetPlaceholderText("Путь к SSH-ключу (опц.)")
+	adKeyPassE, _ := gtk.EntryNew()
+	adKeyPassE.SetWidthChars(22)
+	adKeyPassE.SetPlaceholderText("Пароль ключа")
+	adKeyPassE.SetVisibility(false)
+
+	arow := 0
+	adGrid.attach(adLbl("Логин:"), 0, arow, 1, 1)
+	adGrid.attach(adUserE, 1, arow, 1, 1)
+	arow++
+	adGrid.attach(adLbl("Пароль:"), 0, arow, 1, 1)
+	adPassRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+	adPassRow.PackStart(adPassE, true, true, 0)
+	adPassRow.PackStart(mkEyeButton(adPassE), false, false, 0)
+	adGrid.attach(adPassRow, 1, arow, 1, 1)
+	arow++
+	adGrid.attach(adLbl(""), 0, arow, 1, 1)
+	adGrid.attach(adUseRootC, 1, arow, 1, 1)
+	arow++
+	adGrid.attach(adLbl("Пароль root:"), 0, arow, 1, 1)
+	adRootRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+	adRootRow.PackStart(adRootE, true, true, 0)
+	adRootRow.PackStart(mkEyeButton(adRootE), false, false, 0)
+	adGrid.attach(adRootRow, 1, arow, 1, 1)
+	arow++
+	adGrid.attach(adLbl("Ключ:"), 0, arow, 1, 1)
+	adKeyRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+	adKeyRow.PackStart(adKeyE, true, true, 0)
+	adKeyBrowse := buttonNew("Обзор…")
+	adKeyBrowse.SetTooltipText("Выбрать файл приватного SSH-ключа (обычно ~/.ssh/id_ed25519 или ~/.ssh/id_rsa)")
+	adKeyBrowse.SetHExpand(false)
+	adKeyBrowse.Connect("clicked", func() {
+		fn := fileChooser(app.window, "Выберите приватный SSH-ключ", gtk.FILE_CHOOSER_ACTION_OPEN, "")
+		if fn != "" {
+			adKeyE.SetText(fn)
+		}
+	})
+	adKeyRow.PackStart(adKeyBrowse, false, false, 0)
+	adGrid.attach(adKeyRow, 1, arow, 1, 1)
+	arow++
+	adGrid.attach(adLbl("Пароль ключа:"), 0, arow, 1, 1)
+	adKeyPassRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+	adKeyPassRow.PackStart(adKeyPassE, true, true, 0)
+	adKeyPassRow.PackStart(mkEyeButton(adKeyPassE), false, false, 0)
+	adGrid.attach(adKeyPassRow, 1, arow, 1, 1)
+	arow++
+
+	credHint := labelNew("Пароли хранятся только на этом компьютере — зашифрованные AES-256-GCM в state.json. На хосты передаются только по SSH при подключении.")
+	addClass(credHint, "ramuted")
+	credHint.SetLineWrap(true)
+	credHint.SetXAlign(0)
+	adGrid.attach(credHint, 0, arow, 2, 1)
+	adminPage.PackStart(adGrid.w, false, false, 4)
+
+	// сохранение: отдельная кнопка И «Применить» диалога — оба пути
+	// используют одни и те же значения из полей этой страницы
+	adSaveRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
+	adSaveBtn := buttonNew("Сохранить доступы")
+	addClass(adSaveBtn, "suggested")
+	adDirty := labelNew("")
+	addClass(adDirty, "dirtyhint")
+	adSaveRow.PackStart(adSaveBtn, false, false, 0)
+	adSaveRow.PackStart(adDirty, false, false, 0)
+	adSaveRow.SetHAlign(gtk.ALIGN_START)
+	adminPage.PackStart(adSaveRow, false, false, 2)
+
+	adInit := false
+	markAdDirty := func() {
+		if adInit {
+			adDirty.SetText("● Есть несохранённые изменения")
+		}
+	}
+	adUserE.Connect("changed", markAdDirty)
+	adPassE.Connect("changed", markAdDirty)
+	adRootE.Connect("changed", markAdDirty)
+	adKeyE.Connect("changed", markAdDirty)
+	adKeyPassE.Connect("changed", markAdDirty)
+	adUseRootC.Connect("toggled", markAdDirty)
+
+	saveAccess := func() {
+		store.State.Username = entText(adUserE)
+		store.SetPassword(entText(adPassE))
+		store.SetRootPassword(entText(adRootE))
+		store.State.UseRoot = adUseRootC.GetActive()
+		store.State.KeyPath = entText(adKeyE)
+		store.SetKeyPassphrase(entText(adKeyPassE))
+		_ = store.Save()
+		adDirty.SetText("✓ Сохранено " + time.Now().Format("15:04"))
+		logf("ok", "💾 Доступы сохранены (пароли зашифрованы AES-GCM)")
+	}
+	adSaveBtn.Connect("clicked", saveAccess)
+
+	// предзаполнение ПОСЛЕ навешивания changed-обработчиков — при открытии
+	// диалога форма не должна помечаться «грязной»
+	adUserE.SetText(store.State.Username)
+	adKeyE.SetText(store.State.KeyPath)
+	adInit = true
 
 	// ---------- страница: Мониторинг ----------
 	monPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
@@ -535,6 +677,29 @@ func showSettingsDialog() {
 	apiPage.PackStart(dashJrC, false, false, 1)
 	apiPage.PackStart(dashAuC, false, false, 1)
 
+	// v1.24.0 (пункт 2 remote.txt): несколько тем localhost-дашборда
+	addSection(apiPage, "Тема дашборда")
+	themeHint := labelNew("Оформление страницы http://127.0.0.1:ПОРТ/ в браузере: шесть готовых тем —\n" +
+		"тёмные («Полночь» по умолчанию, «Океан», «Лес», «Слива», «Графит») и светлая.")
+	thsc, _ := themeHint.GetStyleContext()
+	thsc.AddClass("ramuted")
+	themeHint.SetXAlign(0)
+	themeHint.SetLineWrap(true)
+	apiPage.PackStart(themeHint, false, false, 0)
+	dashThemeC, _ := gtk.ComboBoxTextNew()
+	dashThemeActive := 0
+	for i, t := range dashThemes {
+		dashThemeC.AppendText(t.title)
+		if t.id == dashThemeID() {
+			dashThemeActive = i
+		}
+	}
+	dashThemeC.SetActive(dashThemeActive)
+	themeRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
+	themeRow.PackStart(labelNew("Тема:"), false, false, 0)
+	themeRow.PackStart(dashThemeC, true, true, 0)
+	apiPage.PackStart(themeRow, false, false, 2)
+
 	// ---------- страница: Безопасность ----------
 	secPage := boxNew(gtk.ORIENTATION_VERTICAL, 2)
 	secPage.SetMarginStart(12)
@@ -596,6 +761,7 @@ func showSettingsDialog() {
 	// ---------- регистрация страниц ----------
 	addSettingsPage(stack, "look", "Внешний вид", look)
 	addSettingsPage(stack, "ssh", "SSH и выполнение", sshPage)
+	addSettingsPage(stack, "admin", "Администрирование", adminPage)
 	addSettingsPage(stack, "mon", "Мониторинг", monPage)
 	addSettingsPage(stack, "mail", "Webhook и e-mail", mailPage)
 	addSettingsPage(stack, "api", "REST API и localhost", apiPage)
@@ -604,6 +770,15 @@ func showSettingsDialog() {
 	cbox, _ := d.GetContentArea()
 	cbox.PackStart(hbox, true, true, 0)
 	cbox.ShowAll()
+
+	// v1.24.0: тестовый хук для снимков (--shot-dialogs) — RA_SHOT_SETTINGS_PAGE
+	// выбирает страницу настроек, чтобы отснять именно её (admin, api, …).
+	// Ставится ПОСЛЕ ShowAll: gtk_widget_show_all на GtkStack возвращает
+	// видимым первого ребёнка.
+	if pg := os.Getenv("RA_SHOT_SETTINGS_PAGE"); pg != "" {
+		fmt.Fprintln(os.Stderr, "[shot] settings page =", pg)
+		stack.SetVisibleChildName(pg)
+	}
 
 	if d.Run() == gtk.RESPONSE_ACCEPT {
 		if ti := themeC.GetActive(); ti >= 0 && ti < len(themeList) {
@@ -646,6 +821,18 @@ func showSettingsDialog() {
 		s.DashAudit = dashAuC.GetActive()
 		s.DashSectionsSet = true
 		s.DashKeepAlive = kaC.GetActive()
+		// v1.24.0: тема localhost-дашборда
+		if ti := dashThemeC.GetActive(); ti >= 0 && ti < len(dashThemes) {
+			s.DashTheme = dashThemes[ti].id
+		}
+		// v1.24.0: доступы со страницы «Администрирование» — при «Применить»
+		// тоже сохраняются (кнопка «Сохранить доступы» делает то же сразу)
+		store.State.Username = entText(adUserE)
+		store.SetPassword(entText(adPassE))
+		store.SetRootPassword(entText(adRootE))
+		store.State.UseRoot = adUseRootC.GetActive()
+		store.State.KeyPath = entText(adKeyE)
+		store.SetKeyPassphrase(entText(adKeyPassE))
 		// v1.21.0: ПОРЯДОК ИСПРАВЛЕН — сначала перезаписываем Settings
 		// значениями из диалога, и только ЗАТЕМ пароль SMTP (раньше было
 		// наоборот: свежезаписанный пароль затирался старой копией struct,
@@ -654,6 +841,7 @@ func showSettingsDialog() {
 		store.State.Settings = s
 		store.SetEmailPass(entText(ePass))
 		_ = store.Save()
+		adDirty.SetText("✓ Сохранено " + time.Now().Format("15:04"))
 		if entText(ePass) != "" {
 			logf("ok", "🔐 Пароль SMTP сохранён (AES-256-GCM, ключ этой машины)")
 		}

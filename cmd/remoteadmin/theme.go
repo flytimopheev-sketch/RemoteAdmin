@@ -518,6 +518,16 @@ button.flat:disabled { background-image: none; background-color: transparent; }
 .tbtn label { padding: 0; }
 `, p.Dim, panelAlt, p.Border, p.Text, p.Accent, p.Accent, p.Accent, p.Warn)
 
+        // ---- v1.24.0: плитки «Веб-панели» (.paneltile), кнопка-карандаш в
+        // углу (.paneltile-edit), название ресурса (.panelname) ----
+        w(`
+.paneltile { background-image: linear-gradient(180deg, %s, %s); background-color: %s; color: %s; border: 1px solid %s; border-radius: 12px; padding: 12px 12px 10px 12px; min-height: 118px; }
+.paneltile:hover { border-color: %s; }
+.panelname { color: %s; font-size: 12.5px; font-weight: 600; }
+.paneltile-edit { background-image: none; background-color: %s; border: 1px solid %s; border-radius: 8px; padding: 2px 5px; min-height: 20px; min-width: 20px; }
+.paneltile-edit:hover { border-color: %s; }
+`, panel, panelAlt, panel, p.Text, p.Border, p.Accent, p.Text, panelAlt, p.Border, p.Accent)
+
         // ---- inputs ----
         // v1.19.0: легкие поля (тонкая рамка); при фокусе — акцентная рамка и
         // мягкое «свечение» (outline-ring). Степпер (например «Параллельно

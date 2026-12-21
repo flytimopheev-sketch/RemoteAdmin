@@ -362,6 +362,7 @@ type Settings struct {
         DashAudit       bool   `json:"dash_audit,omitempty"`        // таблица аудита
         DashSectionsSet bool   `json:"dash_sections_set,omitempty"` // false = ещё не настраивалось → стандартный набор
         DashKeepAlive   bool   `json:"dash_keep_alive,omitempty"`   // localhost продолжает работать после закрытия окна (фоновый процесс)
+        DashTheme       string `json:"dash_theme,omitempty"`        // v1.24.0: тема дашборда (midnight/ocean/forest/plum/graphite/light)
         WebhookURL      string `json:"webhook_url,omitempty"`
         NotifyFailOnly  bool   `json:"notify_fail_only,omitempty"`
         EmailSMTP       string `json:"email_smtp,omitempty"`          // host:port
@@ -455,6 +456,24 @@ type State struct {
         // --- терминалы (v1.12.0): false (по умолчанию) = отдельные окна,
         // которые можно перемещать/сворачивать/разворачивать; true = сетка ---
         TermGrid bool `json:"term_grid,omitempty"`
+
+        // --- веб-панели (v1.24.0): плитки-ссылки на веб-интерфейсы
+        // (Grafana, Zabbix, веб-консоли, админки). Пароли — в PanelPasses,
+        // шифруются AES-256-GCM (как SSH-пароли) ---
+        WebPanels   []WebPanel        `json:"web_panels,omitempty"`
+        PanelPasses map[string]string `json:"panel_passes,omitempty"`
+}
+
+// WebPanel — одна плитка вкладки «Веб-панели» (v1.24.0).
+type WebPanel struct {
+        ID    string `json:"id"`             // случайный идентификатор (имя файла иконки, ключ пароля)
+        Type  string `json:"type"`           // Веб-интерфейс | Мониторинг | Админ-панель | Облако и почта | Документация | Другое
+        Name  string `json:"name"`           // отображаемое название
+        Group string `json:"group,omitempty"` // группировка плиток (пусто = «Без группы»)
+        URL   string `json:"url"`            // адрес, открывается в браузере
+        Auth  bool   `json:"auth,omitempty"`  // «требуется авторизация» — хранит логин/пароль
+        User  string `json:"user,omitempty"`  // логин
+        Icon  string `json:"icon,omitempty"`  // путь к закэшированной иконке (favicon) ресурса
 }
 
 // SessionState — «последняя сессия»: запоминается при закрытии программы,
@@ -659,6 +678,15 @@ func (s *StateStore) Save() error {
                         st.Settings.EmailPass = e
                 }
         }
+        // v1.24.0: пароли веб-панелей — те же гарантии: при сбое расшифровки
+        // шифротекст не перезаписывается пустотой.
+        for k, v := range st.PanelPasses {
+                if v := decMust(v); v != "" {
+                        if e, err := encryptString(v); err == nil && e != "" {
+                                st.PanelPasses[k] = e
+                        }
+                }
+        }
         data, err := json.MarshalIndent(&st, "", "  ")
         if err != nil {
                 return err
@@ -764,6 +792,34 @@ func (s *StateStore) SetKeyPassphrase(v string) {
         }
         s.State.KeyPass = encryptOrWarn("пароль ключа", v)
 }
+
+// PanelPass — расшифрованный пароль веб-панели (v1.24.0).
+func (s *StateStore) PanelPass(id string) string {
+        s.mu.RLock()
+        v := s.State.PanelPasses[id]
+        s.mu.RUnlock()
+        return decMust(v)
+}
+
+// SetPanelPass — сохранить пароль веб-панели (шифруется AES-256-GCM).
+func (s *StateStore) SetPanelPass(id, v string) {
+        s.mu.Lock()
+        defer s.mu.Unlock()
+        if s.State.PanelPasses == nil {
+                s.State.PanelPasses = map[string]string{}
+        }
+        if v == "" {
+                delete(s.State.PanelPasses, id)
+                return
+        }
+        s.State.PanelPasses[id] = encryptOrWarn("пароль веб-панели", v)
+}
+
+// saveWebPanels — записать список веб-панелей в state.json.
+func saveWebPanels() error {
+        return store.Save()
+}
+
 func (s *StateStore) SetEmailPass(v string) {
         s.mu.Lock()
         defer s.mu.Unlock()

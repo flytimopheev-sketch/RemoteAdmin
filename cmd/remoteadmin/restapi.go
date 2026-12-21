@@ -458,6 +458,62 @@ func apiIndex(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(dashboardHTML()))
 }
 
+// dashTheme — одна тема localhost-дашборда (v1.24.0). Все цвета вынесены
+// в CSS-переменные, поэтому темы меняются без дублирования правил.
+type dashTheme struct {
+	id    string
+	title string
+}
+
+var dashThemes = []dashTheme{
+	{"midnight", "Полночь — тёмно-синяя, индиго-акценты (по умолчанию)"},
+	{"ocean", "Океан — глубокая бирюза, аквамариновые акценты"},
+	{"forest", "Лес — тёмно-зелёная, изумрудные акценты"},
+	{"plum", "Слива — тёмно-фиолетовая, лавандовые акценты"},
+	{"graphite", "Графит — нейтральная тёмно-серая, стальные акценты"},
+	{"light", "Светлая — белые карточки для ярко освещённых помещений"},
+}
+
+// dashThemeID — текущая тема дашборда (Настройки → REST API и localhost).
+// Неизвестное/пустое значение (старый state.json) = «Полночь».
+func dashThemeID() string {
+	id := strings.TrimSpace(store.State.Settings.DashTheme)
+	for _, t := range dashThemes {
+		if t.id == id {
+			return id
+		}
+	}
+	return "midnight"
+}
+
+// dashThemeVars — блок CSS-переменных выбранной темы. Переменные:
+// фон (--bg), карточки (--card/--card2), линии (--line), текст (--text/--muted),
+// акцент (--accent + свечения --glow/--hover), полосы загрузки (--barbg),
+// код (--codebg) и служебные статусы ok/warn/fail/info.
+func dashThemeVars(id string) string {
+	t := ""
+	for _, th := range dashThemes {
+		if th.id == id {
+			t = th.id
+			break
+		}
+	}
+	switch t {
+	case "ocean":
+		return `:root{--bg:#0a1620;--card:#0f1f2e;--card2:#14293c;--line:rgba(255,255,255,.08);--text:#dfe9f0;--muted:#7f96a8;--accent:#2dd4bf;--ok:#34d399;--warn:#fbbf24;--fail:#f87171;--info:#67e8f9;--glow:rgba(45,212,191,.10);--hover:rgba(45,212,191,.06);--barbg:#1b3448;--codebg:#152a3b}`
+	case "forest":
+		return `:root{--bg:#0c1410;--card:#12201a;--card2:#172a21;--line:rgba(255,255,255,.08);--text:#e0eae2;--muted:#8aa394;--accent:#4ade80;--ok:#34d399;--warn:#fbbf24;--fail:#f87171;--info:#86efac;--glow:rgba(74,222,128,.10);--hover:rgba(74,222,128,.06);--barbg:#1d3527;--codebg:#16291f}`
+	case "plum":
+		return `:root{--bg:#151020;--card:#1e1730;--card2:#261d3d;--line:rgba(255,255,255,.08);--text:#e6e0f0;--muted:#9d8fb4;--accent:#c084fc;--ok:#34d399;--warn:#fbbf24;--fail:#f87171;--info:#d8b4fe;--glow:rgba(192,132,252,.10);--hover:rgba(192,132,252,.06);--barbg:#322449;--codebg:#241b38}`
+	case "graphite":
+		return `:root{--bg:#111315;--card:#191c1f;--card2:#202428;--line:rgba(255,255,255,.08);--text:#e2e6e9;--muted:#929da6;--accent:#8fa3b8;--ok:#34d399;--warn:#fbbf24;--fail:#f87171;--info:#9cc3d5;--glow:rgba(143,163,184,.09);--hover:rgba(143,163,184,.06);--barbg:#2e353b;--codebg:#22262a}`
+	case "light":
+		return `:root{--bg:#f2f4f8;--card:#ffffff;--card2:#f7f9fc;--line:rgba(15,23,42,.10);--text:#1e293b;--muted:#5b6b7f;--accent:#4f6ef7;--ok:#0d9e6e;--warn:#b45309;--fail:#dc2626;--info:#0284c7;--glow:rgba(79,110,247,.08);--hover:rgba(79,110,247,.05);--barbg:#e2e8f0;--codebg:#eef2f7}`
+	default: // midnight
+		return `:root{--bg:#12161f;--card:#1a2030;--card2:#202839;--line:rgba(255,255,255,.07);--text:#e2e6f0;--muted:#8b93a5;--accent:#7c8cff;--ok:#34d399;--warn:#fbbf24;--fail:#f87171;--info:#7dd3fc;--glow:rgba(124,140,255,.10);--hover:rgba(124,140,255,.05);--barbg:#2a3145;--codebg:#232b3d}`
+	}
+}
+
 // dashboardHTML — localhost-дашборд в стиле современных панелей мониторинга
 // (v1.21.0, просьба: «сделать localhost в стиле современных dashboard с
 // красивыми панелями виджетами и прочее»). Плитки-виджеты обзора, таблица
@@ -502,10 +558,11 @@ func dashboardHTML() string {
 		auHTML = auditRowsHTML(40)
 	}
 
-	css := `
-:root{--bg:#12161f;--card:#1a2030;--card2:#202839;--line:rgba(255,255,255,.07);--text:#e2e6f0;--muted:#8b93a5;--accent:#7c8cff;--ok:#34d399;--warn:#fbbf24;--fail:#f87171;--info:#7dd3fc}
+	// v1.24.0: тема дашборда (Настройки → REST API и localhost → «Тема дашборда»):
+	// набор цветов вынесен в CSS-переменные — шесть тем на одном наборе правил.
+	css := dashThemeVars(dashThemeID()) + `
 *{box-sizing:border-box}
-body{font-family:'Inter','Manrope','Segoe UI',Roboto,'Noto Sans',Arial,sans-serif;background:radial-gradient(1200px 500px at 70% -10%,rgba(124,140,255,.10),transparent 60%),var(--bg);color:var(--text);margin:0;padding:22px 18px 30px}
+body{font-family:'Inter','Manrope','Segoe UI',Roboto,'Noto Sans',Arial,sans-serif;background:radial-gradient(1200px 500px at 70% -10%,var(--glow),transparent 60%),var(--bg);color:var(--text);margin:0;padding:22px 18px 30px}
 .wrap{max-width:1180px;margin:0 auto}
 .top{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 20px;margin-bottom:14px}
 .toptbl{border:none;width:100%}
@@ -529,10 +586,10 @@ table{border-collapse:collapse;width:100%;font-size:13px}
 td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.4px}
 tr:last-child td{border-bottom:none}
-tbody tr:hover td{background:rgba(124,140,255,.05)}
+tbody tr:hover td{background:var(--hover)}
 .hostname{font-weight:600}
 .hostip{color:var(--muted);font-size:11.5px}
-.bar{background:#2a3145;border-radius:6px;width:110px;height:9px;display:inline-block;vertical-align:middle;margin-right:8px}
+.bar{background:var(--barbg);border-radius:6px;width:110px;height:9px;display:inline-block;vertical-align:middle;margin-right:8px}
 .bar i{display:block;border-radius:6px;height:9px}
 .pct{color:var(--muted);font-size:12px}
 .jr{font-size:13px;line-height:1.65;max-height:380px;overflow-y:auto}
@@ -542,7 +599,7 @@ tbody tr:hover td{background:rgba(124,140,255,.05)}
 a{color:var(--info);text-decoration:none}
 a:hover{text-decoration:underline}
 .links{display:flex;flex-wrap:wrap;gap:10px}
-code{background:#232b3d;border-radius:5px;padding:1px 6px;font-size:12px}
+code{background:var(--codebg);border-radius:5px;padding:1px 6px;font-size:12px}
 `
 	var b strings.Builder
 	b.WriteString(`<!doctype html>
