@@ -10,6 +10,8 @@ package main
 import (
         "encoding/json"
         "fmt"
+        "net/http"
+        "net/http/httptest"
         "os"
         "path/filepath"
         "strings"
@@ -1072,6 +1074,112 @@ func runAutotestSuite() {
                 }
                 return atWant(local["a.txt"] != nil && local["sub/b.txt"] != nil,
                         "рекурсивный обход локального каталога: %v", local)
+        })
+
+        // v1.24.0: веб-панели — хранение, шифрование пароля, нормализация URL
+        atCheck("веб-панели: сохранение и шифрование пароля", func() error {
+                prev := store.State.WebPanels
+                prevPasses := store.State.PanelPasses
+                defer func() {
+                        store.State.WebPanels = prev
+                        store.State.PanelPasses = prevPasses
+                        _ = store.Save()
+                }()
+                p := WebPanel{ID: newPanelID(), Type: "Мониторинг", Name: "Grafana тест",
+                        Group: "Продакшен", URL: normalizePanelURL("grafana.example.local")}
+                if p.URL != "https://grafana.example.local" {
+                        return fmt.Errorf("normalizePanelURL=%q, нужно https://grafana.example.local", p.URL)
+                }
+                store.State.WebPanels = []WebPanel{p}
+                store.SetPanelPass(p.ID, "секрет-123")
+                if err := store.Save(); err != nil {
+                        return err
+                }
+                if store.PanelPass(p.ID) != "секрет-123" {
+                        return fmt.Errorf("пароль панели не расшифровывается")
+                }
+                if strings.Contains(store.State.PanelPasses[p.ID], "секрет") {
+                        return fmt.Errorf("пароль панели хранится открытым текстом")
+                }
+                // нормализация без схемы для http:// не меняет явную схему
+                if normalizePanelURL("http://a.b/c") != "http://a.b/c" {
+                        return fmt.Errorf("normalizePanelURL ломает явную схему")
+                }
+                return nil
+        })
+
+        atCheck("веб-панели: вкладка и плитки", func() error {
+                if app.panelsUI == nil || app.panelsUI.widget == nil {
+                        return fmt.Errorf("страница «Веб-панели» не построена")
+                }
+                found := false
+                for _, it := range navItems {
+                        if it.id == "panels" {
+                                found = it.label == "Веб-панели" && it.icon == "globe"
+                        }
+                }
+                if !found {
+                        return fmt.Errorf("нет пункта меню «Веб-панели» с иконкой globe")
+                }
+                if _, ok := iconPainters["globe"]; !ok {
+                        return fmt.Errorf("нет рисовальщика иконки globe")
+                }
+                if _, ok := iconPainters["pencil"]; !ok {
+                        return fmt.Errorf("нет рисовальщика иконки pencil")
+                }
+                // пустое состояние показано, когда панелей нет
+                n := len(store.State.WebPanels)
+                return atWant(app.panelsUI.sections != nil, "контейнер секций плиток не создан (панелей=%d)", n)
+        })
+
+        // v1.24.0: темы localhost-дашборда (Настройки → REST API и localhost)
+        atCheck("дашборд: темы и CSS-переменные", func() error {
+                if len(dashThemes) < 5 {
+                        return fmt.Errorf("тем должно быть не меньше 5, есть %d", len(dashThemes))
+                }
+                for _, t := range dashThemes {
+                        vars := dashThemeVars(t.id)
+                        for _, v := range []string{"--bg:", "--card:", "--accent:", "--muted:", "--barbg:", "--codebg:", "--glow:", "--hover:"} {
+                                if !strings.Contains(vars, v) {
+                                        return fmt.Errorf("тема %s: нет переменной %s", t.id, v)
+                                }
+                        }
+                }
+                if dashThemeID() != "midnight" && dashThemeID() != store.State.Settings.DashTheme {
+                        return fmt.Errorf("dashThemeID=%q, в настройках %q", dashThemeID(), store.State.Settings.DashTheme)
+                }
+                html := dashboardHTML()
+                for _, frag := range []string{"var(--accent)", "var(--card)", "var(--barbg)", "RemoteAdmin"} {
+                        if !strings.Contains(html, frag) {
+                                return fmt.Errorf("в HTML дашборда нет %s", frag)
+                        }
+                }
+                return nil
+        })
+
+        // v1.24.0: «Сохранить и проверить» веб-панели — httpProbe с Basic-авторизацией
+        atCheck("веб-панели: проверка адреса (httpProbe)", func() error {
+                srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+                        user, pass, ok := r.BasicAuth()
+                        if !ok || user != "admin" || pass != "пароль" {
+                                w.WriteHeader(http.StatusUnauthorized)
+                                return
+                        }
+                        w.WriteHeader(http.StatusOK)
+                }))
+                defer srv.Close()
+                code, _, err := httpProbe(srv.URL, false, "", "")
+                if err != nil {
+                        return err
+                }
+                if code != http.StatusUnauthorized {
+                        return fmt.Errorf("без авторизации ожидался 401, получен %d", code)
+                }
+                code, _, err = httpProbe(srv.URL, true, "admin", "пароль")
+                if err != nil {
+                        return err
+                }
+                return atWant(code == http.StatusOK, "с авторизацией ожидался 200, получен %d", code)
         })
 
         // restore the hosts the user sees in GUI tests

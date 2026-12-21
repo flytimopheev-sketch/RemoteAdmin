@@ -32,6 +32,29 @@ func entText(e *gtk.Entry) string {
         return s
 }
 
+// mkEyeButton — «глаз» рядом с полем пароля: показать/скрыть (v1.22.0).
+// v1.24.0: вынесен в общий хелпер — используется в форме доступов
+// (Настройки → Администрирование) и в форме веб-панелей.
+func mkEyeButton(e *gtk.Entry) *gtk.Button {
+        b, _ := gtk.ButtonNew()
+        img, _ := gtk.ImageNew()
+        setIcon(img, "eye", currentPalette().Text, 14)
+        registerIcon(img, "eye")
+        b.Add(img)
+        addClass(b, "eyebtn")
+        b.SetTooltipText("Показать/скрыть пароль")
+        b.Connect("clicked", func() {
+                vis := !e.GetVisibility()
+                e.SetVisibility(vis)
+                if vis {
+                        addClass(b, "eyebtn-on")
+                } else {
+                        removeClass(b, "eyebtn-on")
+                }
+        })
+        return b
+}
+
 func tvText(t *gtk.TextView) string {
         if t == nil {
                 return ""
@@ -496,6 +519,19 @@ func captureDialogsStep2(dir string) {
         glibTimeout(900, func() bool {
                 captureModalShot(dir, "about")
                 glibTimeout(200, func() bool {
+                        // v1.24.0: RA_SHOT_PANEL_DIALOG=1 — снять диалог «Добавить веб-панель»
+                        if os.Getenv("RA_SHOT_PANEL_DIALOG") == "1" && app.panelsUI != nil {
+                                glibIdle(func() { app.panelsUI.editDialog(nil) })
+                                glibTimeout(900, func() bool {
+                                        captureModalShot(dir, "panel_add")
+                                        glibTimeout(200, func() bool {
+                                                gtk.MainQuit()
+                                                return false
+                                        })
+                                        return false
+                                })
+                                return false
+                        }
                         gtk.MainQuit()
                         return false
                 })

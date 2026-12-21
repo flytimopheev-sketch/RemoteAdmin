@@ -6,7 +6,6 @@ import (
         "path/filepath"
         "sort"
         "strings"
-        "time"
 
         "github.com/gotk3/gotk3/gdk"
         "github.com/gotk3/gotk3/glib"
@@ -516,159 +515,10 @@ func newHostsUI() *HostsUI {
         rsc.Add(rightBox)
         rightOuter.PackStart(rsc, true, true, 0)
 
-        // v1.23.0 (замечания дизайна): форма доступов перестроена — блоки
-        // «Вход», «Root (su)», «Ключ SSH» разделены подписями-секциями и
-        // отступами (поля «Пароль»/«Пароль root» и чекбокс больше не слипаются),
-        // у поля ключа появилась подпись, «глаза» — заметные кнопки с иконкой.
-        credGrid := mkGrid()
-        credGrid.w.SetRowSpacing(7)
-        credGrid.w.SetColumnSpacing(8)
-        credCap := func(text string) *gtk.Label {
-                l := labelNew(text)
-                addClass(l, "actsec")
-                l.SetXAlign(0)
-                return l
-        }
-        credLbl := func(text string) *gtk.Label {
-                l := labelNew(text)
-                l.SetXAlign(1)
-                return l
-        }
-        userE, _ := gtk.EntryNew()
-        userE.SetWidthChars(12) // v1.13.2
-        userE.SetPlaceholderText("Пользователь SSH")
-        passE, _ := gtk.EntryNew()
-        passE.SetWidthChars(12) // v1.13.2
-        passE.SetPlaceholderText("Пароль")
-        passE.SetVisibility(false)
-        rootE, _ := gtk.EntryNew()
-        rootE.SetWidthChars(12) // v1.13.2
-        rootE.SetPlaceholderText("Пароль root")
-        rootE.SetVisibility(false)
-        useRootC, _ := gtk.CheckButtonNewWithLabel("Повышать до root (su)")
-        useRootC.SetActive(store.State.UseRoot)
-        keyE, _ := gtk.EntryNew()
-        keyE.SetWidthChars(11) // v1.13.2
-        keyE.SetPlaceholderText("Путь к SSH-ключу (опц.)")
-        keyPassE, _ := gtk.EntryNew()
-        keyPassE.SetWidthChars(11) // v1.13.2
-        keyPassE.SetPlaceholderText("Пароль ключа")
-        keyPassE.SetVisibility(false)
-
-        // ---- блок «Вход SSH» ----
-        credGrid.attach(credCap("ВХОД SSH"), 0, 0, 3, 1)
-        credGrid.attach(credLbl("Логин:"), 0, 1, 1, 1)
-        credGrid.attach(userE, 1, 1, 2, 1)
-        credGrid.attach(credLbl("Пароль:"), 0, 2, 1, 1)
-        credGrid.attach(passE, 1, 2, 1, 1)
-        // ---- блок «Root (su)» — отдельно от пароля пользователя ----
-        credGrid.attach(credCap("ROOT (SU)"), 0, 3, 3, 1)
-        credGrid.attach(useRootC, 1, 4, 2, 1)
-        credGrid.attach(credLbl("Пароль root:"), 0, 5, 1, 1)
-        credGrid.attach(rootE, 1, 5, 1, 1)
-        // ---- блок «Ключ SSH» — отдельно, с подписью у пароля ключа ----
-        credGrid.attach(credCap("КЛЮЧ SSH"), 0, 6, 3, 1)
-        credGrid.attach(credLbl("Ключ:"), 0, 7, 1, 1)
-        credGrid.attach(keyE, 1, 7, 1, 1)
-        credGrid.attach(credLbl("Пароль ключа:"), 0, 8, 1, 1)
-        credGrid.attach(keyPassE, 1, 8, 1, 1)
-
-        // v1.15.0: путь к ключу можно выбрать через обзор файлов
-        // (просьба: «путь к ssh-ключу выбрать через обзор или как?»)
-        // v1.23.0: кнопка больше не обрезается (кнопка с явным min-width,
-        // поле ключа сжимается первым)
-        btnKeyBrowse := buttonNew("Обзор…")
-        btnKeyBrowse.SetTooltipText("Выбрать файл приватного SSH-ключа (обычно ~/.ssh/id_ed25519 или ~/.ssh/id_rsa) через диалог открытия файлов")
-        btnKeyBrowse.SetHExpand(false)
-        btnKeyBrowse.Connect("clicked", func() {
-                fn := fileChooser(app.window, "Выберите приватный SSH-ключ", gtk.FILE_CHOOSER_ACTION_OPEN, "")
-                if fn != "" {
-                        keyE.SetText(fn)
-                }
-        })
-        credGrid.attach(btnKeyBrowse, 2, 7, 1, 1)
-
-        // v1.22.0: «глаз» у каждого пароля. v1.23.0 (замечание дизайна:
-        // «глаза очень бледные и плохо заметны») — контурная иконка на
-        // кнопке с рамкой; пока пароль показан — акцентная рамка
-        mkEye := func(e *gtk.Entry) *gtk.Button {
-                b, _ := gtk.ButtonNew()
-                img, _ := gtk.ImageNew()
-                setIcon(img, "eye", currentPalette().Text, 14)
-                registerIcon(img, "eye")
-                b.Add(img)
-                addClass(b, "eyebtn")
-                b.SetTooltipText("Показать/скрыть пароль")
-                b.Connect("clicked", func() {
-                        vis := !e.GetVisibility()
-                        e.SetVisibility(vis)
-                        if vis {
-                                addClass(b, "eyebtn-on")
-                        } else {
-                                removeClass(b, "eyebtn-on")
-                        }
-                })
-                return b
-        }
-        credGrid.attach(mkEye(passE), 2, 2, 1, 1)
-        credGrid.attach(mkEye(rootE), 2, 5, 1, 1)
-        credGrid.attach(mkEye(keyPassE), 2, 8, 1, 1)
-
-        // v1.23.0 (замечание дизайна «нужно чётко показывать, сохраняются ли
-        // пароли и где»): постоянная подпись под формой — пароли не покидают
-        // этот компьютер и хранятся зашифрованными
-        credHint := labelNew("Пароли хранятся только на этом компьютере — зашифрованные AES-256-GCM в state.json. На хосты передаются только по SSH при подключении.")
-        addClass(credHint, "ramuted")
-        credHint.SetLineWrap(true)
-        credHint.SetXAlign(0)
-        credGrid.attach(credHint, 0, 9, 3, 1)
-
-        rightBox.PackStart(credGrid.w, false, false, 0)
-
-        // v1.23.0 (замечание дизайна «кнопка „Сохранить доступы“ стоит
-        // отдельно и слабо связана с формой; нужна индикация несохранённых
-        // изменений»): рядом с кнопкой — индикатор изменений, кнопка —
-        // главная (suggested) и прижата к форме
-        saveRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
-        saveCred := buttonNew("Сохранить доступы")
-        addClass(saveCred, "suggested")
-        dirtyLbl := labelNew("")
-        addClass(dirtyLbl, "dirtyhint")
-        saveRow.PackStart(saveCred, false, false, 0)
-        saveRow.PackStart(dirtyLbl, false, false, 0)
-        saveRow.SetHAlign(gtk.ALIGN_START)
-        credInit := false
-        markCredDirty := func() {
-                if credInit {
-                        dirtyLbl.SetText("● Есть несохранённые изменения")
-                }
-        }
-        userE.Connect("changed", markCredDirty)
-        passE.Connect("changed", markCredDirty)
-        rootE.Connect("changed", markCredDirty)
-        keyE.Connect("changed", markCredDirty)
-        keyPassE.Connect("changed", markCredDirty)
-        useRootC.Connect("toggled", markCredDirty)
-        saveCred.Connect("clicked", func() {
-                store.State.Username = entText(userE)
-                store.SetPassword(entText(passE))
-                store.SetRootPassword(entText(rootE))
-                store.State.UseRoot = useRootC.GetActive()
-                store.State.KeyPath = entText(keyE)
-                store.SetKeyPassphrase(entText(keyPassE))
-                _ = store.Save()
-                dirtyLbl.SetText("✓ Сохранено " + time.Now().Format("15:04"))
-                logf("ok", "💾 Доступы сохранены (пароли зашифрованы AES-GCM)")
-        })
-        rightBox.PackStart(saveRow, false, false, 0)
-        // предзаполнение ПОСЛЕ навешивания changed-обработчиков — при старте
-        // форма не должна помечаться «грязной»
-        userE.SetText(store.State.Username)
-        keyE.SetText(store.State.KeyPath)
-        credInit = true
-
-        sep1, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)
-        rightBox.PackStart(sep1, false, false, 2)
+        // v1.24.0 (пункт 1 remote.txt): логин, пароли root/ключа и SSH-ключ
+        // убраны с главного экрана — они больше не «светятся» на виду.
+        // Форма доступов переехала в Настройки → Администрирование
+        // (settings.go, страница admin), значения те же: store.State.
         // v1.23.0: панель «Действия» сгруппирована по смыслу (замечание
         // дизайна: «кнопки разбросаны без логики») — секции «Диагностика»,
         // «Доступ и работа», «Копирование», «Опасные действия»; у каждой

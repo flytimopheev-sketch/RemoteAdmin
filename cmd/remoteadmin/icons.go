@@ -418,6 +418,29 @@ var iconPainters = map[string]func(b *icoBuf){
                 b.arc(12, 12, 8.0, math.Pi+0.55, 2*math.Pi-0.55, icoSW)
                 b.circleFill(12, 12, 2.5)
         },
+        // v1.24.0: глобус — контур сферы с экватором и меридианом (веб-панели).
+        // Меридиан — эллипс rx=3.8/ry=8.6, приближается ломаной из 28 точек.
+        "globe": func(b *icoBuf) {
+                b.circleStroke(12, 12, 8.6, icoSW)
+                // экватор — хорда по краям круга
+                b.cov(3.6, 12.0, 20.4, 12.0, icoSW/2)
+                // меридиан-эллипс
+                pts := make([][2]float64, 0, 29)
+                for i := 0; i <= 28; i++ {
+                        a := -math.Pi + (2*math.Pi)*float64(i)/28
+                        pts = append(pts, [2]float64{12 + 3.8*math.Cos(a), 12 + 8.6*math.Sin(a)})
+                }
+                b.polyline(pts, icoSW)
+        },
+        // v1.24.0: карандаш — диагональный корпус + наконечник (правка плиток).
+        "pencil": func(b *icoBuf) {
+                // корпус: толстый диагональный штрих 45°
+                b.polyline([][2]float64{{14.2, 5.6}, {18.4, 9.8}}, 2.6)
+                // торец-ластик сверху (перпендикулярный штрих)
+                b.polyline([][2]float64{{12.9, 6.9}, {17.1, 11.1}}, icoSW)
+                // наконечник: треугольник вниз-влево, кончик (8.6, 15.6)
+                b.triFill(8.6, 15.6, 11.55, 12.65, 13.75, 14.85)
+        },
 }
 
 // iconRGBA renders an icon kind in the given hex color at given pixel size.
