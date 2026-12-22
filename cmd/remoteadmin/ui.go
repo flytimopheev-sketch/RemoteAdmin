@@ -3,7 +3,9 @@ package main
 import (
         "fmt"
         "os"
+        "os/user"
         "path/filepath"
+        "strings"
 
         "github.com/gotk3/gotk3/cairo"
         "github.com/gotk3/gotk3/gdk"
@@ -41,6 +43,14 @@ type application struct {
         auditUI     *AuditUI
         pluginsUI   *PluginsUI
         panelsUI    *PanelsUI
+        dashUI      *DashUI     // v1.25.0: страница «Обзор» (dashboard.go)
+        tasksUI     *TasksUI    // v1.25.0: «Центр задач» (tasks_ui.go)
+        cardUI      *HostCardUI // v1.25.0: карточка компьютера (host_card.go)
+        sidebarBox  *gtk.Box              // сайдбар — ширина при сворачивании
+        navLbls     map[string]*gtk.Label // подписи пунктов сайдбара (скрываются при сворачивании)
+        navSecs     []*gtk.Label          // заголовки секций сайдбара
+        bellLbl     *gtk.Label            // счётчик уведомлений в шапке
+        searchBtn   *gtk.Button           // строка глобального поиска (Ctrl+K)
 }
 
 // setExecPanelVisible — сворачивание/разворачивание нижней панели
@@ -600,9 +610,39 @@ func buildHeader() gtk.IWidget {
         left.PackStart(app.headerSub, false, false, 0)
         h.PackStart(left, false, false, 2)
 
+        // v1.25.0 (Этап 2 ТЗ «Новый дизайн»): строка глобального поиска по
+        // центру шапки — открывает палитру команд Ctrl+K (palette.go),
+        // как в макете Enterprise Desktop.
+        p := currentPalette()
+        app.searchBtn, _ = gtk.ButtonNew()
+        addClass(app.searchBtn, "ra-search")
+        srow := boxNew(gtk.ORIENTATION_HORIZONTAL, 8)
+        simg, _ := gtk.ImageNew()
+        setIcon(simg, "search", p.Dim, 15)
+        srow.PackStart(simg, false, false, 0)
+        srow.PackStart(labelNew("Глобальный поиск..."), false, false, 0)
+        skbd := labelNew("Ctrl K")
+        addClass(skbd, "ra-kbd")
+        srow.PackEnd(skbd, false, false, 0)
+        app.searchBtn.Add(srow)
+        app.searchBtn.SetTooltipText("Глобальный поиск по разделам, хостам и шаблонам (Ctrl+K)")
+        app.searchBtn.Connect("clicked", func() { openCommandPalette() })
+        interactive = append(interactive, app.searchBtn)
+        h.PackStart(app.searchBtn, true, true, 8)
+
+        // v1.25.0 (Этап 2 ТЗ «Новый дизайн»): кнопка сворачивания сайдбара ☰
+        btnMenu, _ := gtk.ButtonNew()
+        addClass(btnMenu, "flat")
+        imgMenu, _ := gtk.ImageNew()
+        setIcon(imgMenu, "menu", p.Dim, 18)
+        btnMenu.SetImage(imgMenu)
+        btnMenu.SetTooltipText("Свернуть/развернуть меню")
+        btnMenu.Connect("clicked", func() { app.toggleSidebar() })
+        interactive = append(interactive, btnMenu)
+        h.PackStart(btnMenu, false, false, 0)
+
         // right: theme switch (настройки — в боковой панели, «шестерёнку» убрали
         // по просьбе пользователя: она занимала место и дублировала сайдбар)
-        p := currentPalette()
         app.imgTheme, _ = gtk.ImageNew()
         setIcon(app.imgTheme, "moon", p.Dim, 18)
         btnTheme, _ := gtk.ButtonNew()
@@ -623,6 +663,29 @@ func buildHeader() gtk.IWidget {
 
         interactive = append(interactive, btnTheme)
 
+        // v1.25.0: колокольчик уведомлений — число проблемных хостов
+        // (статусы fail/warn) рядом со значком; клик открывает Журнал.
+        imgBell, _ := gtk.ImageNew()
+        setIcon(imgBell, "bell", p.Dim, 17)
+        app.bellLbl = labelNew("")
+        app.bellLbl.SetVisible(false)
+        addClass(app.bellLbl, "bellcount")
+        btnBell, _ := gtk.ButtonNew()
+        addClass(btnBell, "flat")
+        brow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+        brow.PackStart(imgBell, false, false, 0)
+        brow.PackStart(app.bellLbl, false, false, 0)
+        btnBell.Add(brow)
+        btnBell.SetTooltipText("Проблемные хосты (открыть Журнал)")
+        btnBell.Connect("clicked", func() { app.activateNav("reports") })
+        interactive = append(interactive, btnBell)
+
+        // v1.25.0: бейдж пользователя (инициалы учётной записи) — как
+        // аватар в правом углу шапки в макете.
+        av := labelNew(currentUserInitials())
+        addClass(av, "avatarchip")
+        av.SetTooltipText("Администратор: " + currentUserName())
+
         // v1.22.0 (дорожная карта, P1): кнопка «Панель» в шапке — свернуть
         // нижнюю панель «Выполнение/Вывод/События», когда она не нужна:
         // страницы становятся выше, а панель возвращается одним нажатием.
@@ -636,6 +699,8 @@ func buildHeader() gtk.IWidget {
 
         right := boxNew(gtk.ORIENTATION_HORIZONTAL, 2)
         right.PackStart(app.panelBtn, false, false, 0)
+        right.PackStart(btnBell, false, false, 0)
+        right.PackStart(av, false, false, 0)
         right.PackStart(btnTheme, false, false, 0)
         h.PackEnd(right, false, false, 0)
 
@@ -654,20 +719,47 @@ type navItem struct {
         icon  string
 }
 
-var navItems = []navItem{
-        {"hosts", "Хосты", "server"},
-        {"playbook", "Плейбук", "play"},
-        {"templates", "Шаблоны", "copy"},
-        {"chains", "Сценарии", "chain"},
-        {"sched", "Планировщик", "clock"},
-        {"monitor", "Мониторинг", "pulse"},
-        {"plugins", "Плагины", "plugin"},
-        {"panels", "Веб-панели", "globe"},
-        {"sftp", "SFTP", "folder"},
-        {"multiterm", "Терминалы", "term"},
-        {"reports", "Журнал", "doc"},
-        {"audit", "Аудит", "shield"},
+// navSection — группа разделов сайдбара (v1.25.0, Этап 2 ТЗ «Новый
+// дизайн»): четыре секции, как в макете Enterprise Desktop.
+type navSection struct {
+        title string
+        items []navItem
 }
+
+var navSections = []navSection{
+        {"ИНФРАСТРУКТУРА", []navItem{
+                {"dash", "Обзор", "dash"},
+                {"hosts", "Хосты", "server"},
+                {"monitor", "Мониторинг", "pulse"},
+        }},
+        {"ПОДКЛЮЧЕНИЯ", []navItem{
+                {"panels", "Веб-панели", "globe"},
+                {"multiterm", "Терминалы", "term"},
+                {"sftp", "Файлы", "folder"},
+        }},
+        {"АВТОМАТИЗАЦИЯ", []navItem{
+                {"playbook", "Плейбуки", "play"},
+                {"templates", "Библиотека", "copy"},
+                {"chains", "Сценарии", "chain"},
+                {"sched", "Планировщик", "clock"},
+                {"plugins", "Плагины", "plugin"},
+        }},
+        {"АКТИВНОСТЬ", []navItem{
+                {"tasks", "Центр задач", "bolt"},
+                {"reports", "Журнал", "doc"},
+                {"audit", "Аудит", "shield"},
+        }},
+}
+
+// navItems — плоский список всех разделов (совместимость: Ctrl+1..9,
+// скриншоты --shot, палитра команд, восстановление сессии).
+var navItems = func() []navItem {
+        var all []navItem
+        for _, sec := range navSections {
+                all = append(all, sec.items...)
+        }
+        return all
+}()
 
 // v1.19.0: цветные плитки разделов (navColors/navColorOf) удалены —
 // иконки сайдбара монохромные, цвет несёт только активный пункт.
@@ -684,34 +776,51 @@ func navIconKind(id string) string {
 func buildSidebar() gtk.IWidget {
         sb := boxNew(gtk.ORIENTATION_VERTICAL, 0)
         addClass(sb, "raside")
-        sb.SetSizeRequest(200, -1)
-
-        p := currentPalette()
+        // v1.25.0 (Этап 2 ТЗ «Новый дизайн»): сайдбар 230px со сворачиванием
+        // до 64px (только иконки, как в макете Enterprise Desktop); состояние
+        // хранится в Settings.SidebarCollapsed.
         app.navBtns = map[string]*gtk.Button{}
         app.navIcons = map[string]*gtk.Image{}
+        app.navLbls = map[string]*gtk.Label{}
+        app.navSecs = nil
+        app.sidebarBox = sb
+        collapsed := store.State.Settings.SidebarCollapsed
+        if collapsed {
+                sb.SetSizeRequest(64, -1)
+        } else {
+                sb.SetSizeRequest(230, -1)
+        }
 
-        sec := labelNew("УПРАВЛЕНИЕ")
-        addClass(sec, "navsec")
-        sec.SetXAlign(0)
-        sb.PackStart(sec, false, false, 0)
+        p := currentPalette()
 
-        for _, it := range navItems {
-                it := it
-                btn, _ := gtk.ButtonNew()
-                row := boxNew(gtk.ORIENTATION_HORIZONTAL, 8)
-                // v1.19.0: монохромный глиф без подложки; цвет значка задаёт
-                // refreshNavIcons (тёмно-серый, у активного раздела — акцентный)
-                img, _ := gtk.ImageNew()
-                row.PackStart(img, false, false, 0)
-                lbl := labelNew(it.label)
-                row.PackStart(lbl, false, false, 0)
-                btn.Add(row)
-                addClass(btn, "navbtn")
-                btn.SetTooltipText(it.label)
-                btn.Connect("clicked", func() { app.activateNav(it.id) })
-                app.navBtns[it.id] = btn
-                app.navIcons[it.id] = img
-                sb.PackStart(btn, false, false, 0)
+        for _, sec := range navSections {
+                seclbl := labelNew(sec.title)
+                addClass(seclbl, "navsec")
+                seclbl.SetXAlign(0)
+                seclbl.SetVisible(!collapsed)
+                sb.PackStart(seclbl, false, false, 0)
+                app.navSecs = append(app.navSecs, seclbl)
+
+                for _, it := range sec.items {
+                        it := it
+                        btn, _ := gtk.ButtonNew()
+                        row := boxNew(gtk.ORIENTATION_HORIZONTAL, 8)
+                        // v1.19.0: монохромный глиф без подложки; цвет значка задаёт
+                        // refreshNavIcons (тёмно-серый, у активного раздела — акцентный)
+                        img, _ := gtk.ImageNew()
+                        row.PackStart(img, false, false, 0)
+                        lbl := labelNew(it.label)
+                        row.PackStart(lbl, false, false, 0)
+                        lbl.SetVisible(!collapsed)
+                        btn.Add(row)
+                        addClass(btn, "navbtn")
+                        btn.SetTooltipText(it.label)
+                        btn.Connect("clicked", func() { app.activateNav(it.id) })
+                        app.navBtns[it.id] = btn
+                        app.navIcons[it.id] = img
+                        app.navLbls[it.id] = lbl
+                        sb.PackStart(btn, false, false, 0)
+                }
         }
 
         // stretch filler
@@ -724,39 +833,120 @@ func buildSidebar() gtk.IWidget {
         sec2 := labelNew("СИСТЕМА")
         addClass(sec2, "navsec")
         sec2.SetXAlign(0)
+        sec2.SetVisible(!collapsed)
         sb.PackStart(sec2, false, false, 0)
+        app.navSecs = append(app.navSecs, sec2)
 
         imgS, _ := gtk.ImageNew()
         // v1.15.0: настройки — классическая шестерёнка вместо ползунков
         setIcon(imgS, "gear", p.Dim, 18)
         btnS, _ := gtk.ButtonNew()
         rowS := boxNew(gtk.ORIENTATION_HORIZONTAL, 8)
+        lblS := labelNew("Настройки")
+        lblS.SetVisible(!collapsed)
         rowS.PackStart(imgS, false, false, 0)
-        rowS.PackStart(labelNew("Настройки"), false, false, 0)
+        rowS.PackStart(lblS, false, false, 0)
         btnS.Add(rowS)
         addClass(btnS, "navbtn")
+        btnS.SetTooltipText("Настройки")
         btnS.Connect("clicked", func() { showSettingsDialog() })
+        app.navLbls["settings"] = lblS
         sb.PackStart(btnS, false, false, 0)
 
         imgA, _ := gtk.ImageNew()
         setIcon(imgA, "info", p.Dim, 18)
         btnA, _ := gtk.ButtonNew()
         rowA := boxNew(gtk.ORIENTATION_HORIZONTAL, 8)
+        lblA := labelNew("О программе")
+        lblA.SetVisible(!collapsed)
         rowA.PackStart(imgA, false, false, 0)
-        rowA.PackStart(labelNew("О программе"), false, false, 0)
+        rowA.PackStart(lblA, false, false, 0)
         btnA.Add(rowA)
         addClass(btnA, "navbtn")
         btnA.SetTooltipText("О программе RemoteAdmin")
         btnA.Connect("clicked", func() { showAboutDialog() })
+        app.navLbls["about"] = lblA
         sb.PackStart(btnA, false, false, 0)
 
         vlbl := labelNew("v" + AppVersion + " · РЕД ОС")
         addClass(vlbl, "navsec")
         vlbl.SetXAlign(0)
         vlbl.SetMarginTop(6)
+        vlbl.SetVisible(!collapsed)
         sb.PackStart(vlbl, false, false, 0)
+        app.navSecs = append(app.navSecs, vlbl)
 
         return sb
+}
+
+// toggleSidebar — сворачивание сайдбара до 64px (только иконки) и
+// обратно до 230px (v1.25.0, Этап 2 ТЗ «Новый дизайн»; кнопка ☰ в
+// шапке). Состояние сохраняется в state.json.
+func (a *application) toggleSidebar() {
+        collapsed := !store.State.Settings.SidebarCollapsed
+        store.State.Settings.SidebarCollapsed = collapsed
+        _ = store.Save()
+        for _, lbl := range a.navLbls {
+                lbl.SetVisible(!collapsed)
+        }
+        for _, seclbl := range a.navSecs {
+                seclbl.SetVisible(!collapsed)
+        }
+        if a.sidebarBox != nil {
+                if collapsed {
+                        a.sidebarBox.SetSizeRequest(64, -1)
+                } else {
+                        a.sidebarBox.SetSizeRequest(230, -1)
+                }
+        }
+}
+
+// updateBell — пересчёт счётчика «колокольчика» в шапке: число хостов
+// со статусами fail/warn (v1.25.0). Данные берутся из state.json — без
+// обращений по SSH, поэтому вызов безопасен из любой горутины.
+func (a *application) updateBell() {
+        glibIdle(func() {
+                if a == nil || a.bellLbl == nil || store == nil {
+                        return
+                }
+                n := 0
+                for _, h := range store.State.Hosts {
+                        if h.Status == "fail" || h.Status == "warn" {
+                                n++
+                        }
+                }
+                if n > 0 {
+                        a.bellLbl.SetText(fmt.Sprintf("%d", n))
+                        a.bellLbl.SetVisible(true)
+                } else {
+                        a.bellLbl.SetVisible(false)
+                }
+        })
+}
+
+// currentUserName — имя учётной записи администратора (бейдж-аватар).
+func currentUserName() string {
+        if u, err := user.Current(); err == nil && u.Username != "" {
+                return u.Username
+        }
+        return "admin"
+}
+
+// currentUserInitials — инициалы для бейджа-аватара (до двух букв).
+func currentUserInitials() string {
+        name := currentUserName()
+        sep := func(r rune) bool { return r == '.' || r == '_' || r == '-' || r == ' ' }
+        parts := strings.FieldsFunc(name, sep)
+        if len(parts) >= 2 {
+                p1 := []rune(parts[0])
+                p2 := []rune(parts[1])
+                return strings.ToUpper(string(p1[0]) + string(p2[0]))
+        }
+        rs := []rune(name)
+        if len(rs) >= 2 {
+                return strings.ToUpper(string(rs[0]) + string(rs[1]))
+        }
+        return strings.ToUpper(name)
 }
 
 func (a *application) activateNav(id string) {
@@ -789,13 +979,16 @@ func (a *application) activateNav(id string) {
         // (Журнал — там своя история, Аудит, Мониторинг), и показана там,
         // где запускаются задачи. На Журнале она освобождала ~20% высоты.
         switch id {
-        case "reports", "audit", "monitor", "plugins", "sched", "panels":
+        case "reports", "audit", "monitor", "plugins", "sched", "panels",
+                "dash", "tasks", "hostcard":
                 a.setExecPanelVisible(false)
         case "multiterm":
                 a.setExecPanelVisible(false) // терминалы занимают всю высоту
         default:
                 a.setExecPanelVisible(true)
         }
+        // v1.25.0: пересчёт счётчика уведомлений при каждой смене вкладки
+        a.updateBell()
         if id == "sftp" && a.sftpUI != nil {
                 a.sftpUI.refreshHosts()
         }
@@ -836,6 +1029,18 @@ func (a *application) activateNav(id string) {
         case "panels":
                 if a.panelsUI != nil {
                         a.panelsUI.refresh()
+                }
+        case "dash":
+                if a.dashUI != nil {
+                        a.dashUI.refresh()
+                }
+        case "tasks":
+                if a.tasksUI != nil {
+                        a.tasksUI.refresh()
+                }
+        case "hostcard":
+                if a.cardUI != nil {
+                        a.cardUI.refresh()
                 }
         }
 }
@@ -1020,6 +1225,12 @@ func buildApp(selftest bool) error {
                 ke := gdk.EventKeyNewFromEvent(ev)
                 state := ke.State()
                 if state&gdk.CONTROL_MASK != 0 {
+                        // v1.25.0 (Этап 2 ТЗ «Новый дизайн»): Ctrl+K — глобальная
+                        // палитра команд (palette.go).
+                        if ke.KeyVal() == gdk.KEY_k {
+                                openCommandPalette()
+                                return true
+                        }
                         if ke.KeyVal() == gdk.KEY_f && app.hostsUI != nil {
                                 app.hostsUI.search.GrabFocus()
                                 return true
@@ -1129,7 +1340,17 @@ func buildApp(selftest bool) error {
         app.panelsUI = newPanelsUI()
         app.pages.AddNamed(app.panelsUI.widget, "panels")
 
-        app.activateNav("hosts")
+        // v1.25.0 «Enterprise Desktop 2.0»: новые страницы — «Обзор»
+        // (стартовая, как в макете), «Центр задач» и карточка компьютера
+        // (hostcard открывается кликом по имени хоста, вне навигации).
+        app.dashUI = newDashUI()
+        app.pages.AddNamed(app.dashUI.widget, "dash")
+        app.tasksUI = newTasksUI()
+        app.pages.AddNamed(app.tasksUI.widget, "tasks")
+        app.cardUI = newHostCardUI()
+        app.pages.AddNamed(app.cardUI.widget, "hostcard")
+
+        app.activateNav("dash")
         // восстановление последней сессии: геометрия окна, активная вкладка,
         // выбор хостов и группы (сохраняются при выходе — appQuit/destroy)
         app.restoreSession(selftest)
@@ -1169,6 +1390,12 @@ func (a *application) refreshAfterUnlock() {
         }
         if a.auditUI != nil {
                 a.auditUI.refresh()
+        }
+        if a.dashUI != nil {
+                a.dashUI.refresh()
+        }
+        if a.tasksUI != nil {
+                a.tasksUI.refresh()
         }
         if a.sftpUI != nil {
                 a.sftpUI.refreshHosts()

@@ -240,6 +240,55 @@ var solarizedLightPalette = palette{
         Shadow:    "rgba(7,54,66,0.20)",
 }
 
+// ---------------------------------------------------------------------------
+// v1.25.0 «Enterprise Desktop 2.0» (ТЗ «Новый дизайн», Этап 1): темы
+// Graphite (тёмная, по умолчанию) и Cloud (светлая) — точное соответствие
+// дизайн-макету remoteadmin3.html и токенам ТЗ:
+// ra_bg #0c1017, ra_surface #151c27, ra_surface2 #1b2432, ra_border #273244,
+// ra_text #e7edf8, ra_muted #94a3ba, ra_primary #3478ee, ra_green #3bd6a0,
+// ra_yellow #f3bd62, ra_red #ff7485. Все текстовые цвета проверены по WCAG
+// (Dim/Faint на своей панели ≥ 4.5:1).
+// ---------------------------------------------------------------------------
+var graphitePalette = palette{
+        Bg:        "#0c1017",
+        Side:      "#11161f",
+        Panel:     "#151c27",
+        PanelAlt:  "#1b2432",
+        Hover:     "#242d3b",
+        Text:      "#e7edf8",
+        Dim:       "#9fb0c9",
+        Faint:     "#8391ab",
+        Accent:    "#3478ee",
+        AccentDim: "#2761cb",
+        OnAccent:  "#ffffff",
+        Ok:        "#3bd6a0",
+        Danger:    "#ff7485",
+        Warn:      "#f3bd62",
+        Info:      "#73a4ff",
+        Border:    "#273244",
+        Shadow:    "#050810",
+}
+
+var cloudPalette = palette{
+        Bg:        "#f3f5f9",
+        Side:      "#ffffff",
+        Panel:     "#ffffff",
+        PanelAlt:  "#f4f7fb",
+        Hover:     "#edf2fa",
+        Text:      "#172238",
+        Dim:       "#51617c",
+        Faint:     "#5d6d86",
+        Accent:    "#2563eb",
+        AccentDim: "#1d4ed8",
+        OnAccent:  "#ffffff",
+        Ok:        "#0c8a62",
+        Danger:    "#c73146",
+        Warn:      "#9a6208",
+        Info:      "#245ed4",
+        Border:    "#dce3ed",
+        Shadow:    "#233651",
+}
+
 // currentPalette returns the palette for the active theme with opacity applied
 // to the main surfaces.
 func currentPalette() palette {
@@ -276,7 +325,9 @@ type themeDef struct {
 }
 
 var themeList = []themeDef{
-        {"aurora-dark", "Aurora Тёмная (по умолчанию)", darkPalette, false},
+        {"graphite", "Graphite Тёмная (по умолчанию)", graphitePalette, false},
+        {"cloud", "Cloud Светлая", cloudPalette, true},
+        {"aurora-dark", "Aurora Тёмная", darkPalette, false},
         {"aurora-light", "Aurora Светлая", lightPalette, true},
         {"nord", "Nord", nordPalette, false},
         {"catppuccin", "Catppuccin Mocha", catppuccinPalette, false},
@@ -293,9 +344,12 @@ var themeList = []themeDef{
 func paletteOf(id string) (palette, bool) {
         switch id {
         case "", "dark":
-                id = "aurora-dark"
+                // v1.25.0: старое значение «dark» теперь указывает на новую
+                // тему Graphite — интерфейс по умолчанию выглядит как макет
+                // «Enterprise Desktop 2.0».
+                id = "graphite"
         case "light":
-                id = "aurora-light"
+                id = "cloud"
         }
         for _, t := range themeList {
                 if t.id == id {
@@ -309,9 +363,9 @@ func activeThemeID() string {
         id := store.State.Settings.Theme
         switch id {
         case "", "dark":
-                return "aurora-dark"
+                return "graphite"
         case "light":
-                return "aurora-light"
+                return "cloud"
         }
         return id
 }
@@ -628,6 +682,61 @@ notebook > stack { background-color: transparent; }
 .rapaned > separator:active { background-color: %s; }
 .raempty { color: %s; font-size: 13px; padding: 14px 6px; }
 `, a(p.Text, 0.22), p.Accent, p.Accent, p.Dim)
+
+        // ---- v1.25.0 «Enterprise Desktop 2.0»: компоненты нового дизайна ----
+        // Цветные бейджи-статусы (.ra-badge, как .badge в макете), поисковая
+        // строка топбара с чипом Ctrl+K (.ra-search/.ra-kbd), палитра команд
+        // (rapalette), крупные числа-метрики дашборда (.dashnum), плавающая
+        // панель выделения (.selbar), шапка карточки компьютера (.hchead) и
+        // заголовки страниц (.rapagehead).
+        w(`
+.ra-badge { background-color: %s; color: %s; border-radius: 7px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
+.ra-badge-green { background-color: %s; color: %s; }
+.ra-badge-red { background-color: %s; color: %s; }
+.ra-badge-yellow { background-color: %s; color: %s; }
+.ra-badge-blue { background-color: %s; color: %s; }
+.ra-badge-purple { background-color: %s; color: %s; }
+`, panelAlt, p.Dim,
+                a(p.Ok, 0.13), p.Ok,
+                a(p.Danger, 0.13), p.Danger,
+                a(p.Warn, 0.15), p.Warn,
+                a(p.Accent, 0.14), p.Accent,
+                a(p.Info, 0.15), p.Info)
+
+        w(`
+.ra-search { background-image: none; background-color: %s; border: 1px solid %s; border-radius: 9px; padding: 4px 10px; }
+.ra-search:hover { border-color: %s; background-color: %s; }
+.ra-search label { color: %s; font-size: 12.5px; }
+.ra-kbd { background-color: %s; color: %s; border: 1px solid %s; border-radius: 5px; padding: 0 6px; font-size: 10px; font-weight: 600; }
+.avatarchip { background-color: %s; color: %s; border-radius: 17px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; }
+.bellcount { background-color: %s; color: %s; border-radius: 8px; padding: 0 6px; font-size: 10.5px; font-weight: 700; }
+`, panelAlt, p.Dim, p.Accent, p.Hover, p.Dim,
+                panel, p.Dim, p.Border,
+                a(p.Accent, 0.16), p.OnAccent,
+                a(p.Danger, 0.16), p.OnAccent)
+
+        w(`
+.rapalette { background-color: %s; border: 1px solid %s; border-radius: 14px; padding: 10px; }
+.rapalette entry { font-size: 15px; padding: 9px 12px; margin-bottom: 8px; }
+.palrow { padding: 8px 10px; border-radius: 8px; }
+.palrow label { font-size: 13.5px; color: %s; }
+.palrow-selected { background-color: %s; }
+.palrow-selected label { color: %s; }
+.palkind { color: %s; font-size: 11px; }
+`, panel, p.Border, p.Text, a(p.Accent, 0.18), p.OnAccent, p.Dim)
+
+        w(`
+.dashnum { font-size: 30px; font-weight: 700; letter-spacing: -1px; color: %s; padding: 8px 0 2px 0; }
+.dashicon { background-color: %s; border-radius: 10px; padding: 7px; }
+.selbar { background-color: %s; border: 1px solid %s; border-radius: 10px; padding: 7px 10px; margin-top: 8px; }
+.selbar label { font-weight: 700; }
+.hchead { background-color: %s; border-radius: 12px; border: 1px solid %s; padding: 12px 14px; }
+.hchead label.big { font-size: 19px; font-weight: 700; letter-spacing: -0.4px; }
+.hchead label.dim { color: %s; font-size: 12.5px; }
+.rapagehead label.big { font-size: 21px; font-weight: 700; letter-spacing: -0.5px; color: %s; }
+.rapagehead label.dim { color: %s; font-size: 12.5px; }
+.rastatus label.stinfo { color: %s; }
+`, p.Text, a(p.Accent, 0.11), panelAlt, p.Border, panel, p.Border, p.Dim, p.Text, p.Dim, p.Faint)
 
         return b.String()
 }

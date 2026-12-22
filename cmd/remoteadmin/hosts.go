@@ -5,6 +5,7 @@ import (
         "os"
         "path/filepath"
         "sort"
+        "strconv"
         "strings"
 
         "github.com/gotk3/gotk3/gdk"
@@ -19,7 +20,7 @@ type HostsUI struct {
         favOnlyC     *gtk.CheckButton
         favOnly      bool
         statusCombo  *gtk.ComboBoxText // v1.22.0: фильтр по статусу (Онлайн/Недоступен/Не проверялся)
-        statusFilter string            // "", "ok", "fail", "run"
+        statusFilter string            // "", "ok", "fail", "run", "none", "warn" (v1.25.0: +warn «Проблемные»)
         sortCol      int               // v1.22.0: сортировка по клику на заголовок (-1=естественный, 0=имя, 1=группа)
         sortAsc      bool              // направление сортировки
         hostTree     *gtk.TreeView
@@ -30,6 +31,10 @@ type HostsUI struct {
         addEntry     *gtk.Entry
         lastGroup    string // последняя выбранная группа (для восстановления сессии)
         ckSync       bool   // v1.23.0: защита от зацикливания при синхронизации чекбоксов
+        // v1.25.0: плавающая панель выделения + меню «Колонки»
+        selReveal *gtk.Revealer                 // панель «Выбрано: N» под списком хостов
+        selLbl    *gtk.Label                    // подпись «Выбрано: N»
+        colRefs   map[string]*gtk.TreeViewColumn // ключ колонки -> колонка дерева (меню «Колонки»)
 }
 
 // host store columns
@@ -220,6 +225,11 @@ func newHostsUI() *HostsUI {
         // минимум ~160 px, а при расширении строки entry всё равно
         // растягивается (expand=true) и placeholder виден целиком.
         u.search.SetWidthChars(16)
+        // v1.25.0: умные токены фильтра — подсказка прямо в поле поиска
+        u.search.SetTooltipText("Свободный текст — имя/IP/группа/метка. Токены через пробел (все должны совпасть):\n" +
+                "status:online · status:offline · status:problem — по статусу;\n" +
+                "cpu:>50 · cpu:<20 · ram:>80 · ram:<30 · disk:>90 · disk:<10 — метрики из кэша Мониторинга;\n" +
+                "group:web — группа; os:ubuntu — метки/имя/группа; fav:yes / fav:no — избранные.")
         u.search.Connect("changed", func() {
                 u.filter = strings.ToLower(entText(&u.search.Entry))
                 u.refreshHostList()
@@ -241,6 +251,9 @@ func newHostsUI() *HostsUI {
         u.statusCombo.AppendText("● Недоступен")
         u.statusCombo.AppendText("◐ В работе")
         u.statusCombo.AppendText("○ Не проверялся")
+        // v1.25.0: пункт «Проблемные» (warn) — им пользуется ApplyStatusFilter
+        // (контракт для страницы «Обзор»); индекс 5 в обработчике ниже.
+        u.statusCombo.AppendText("● Проблемные")
         u.statusCombo.SetActive(0)
         u.statusCombo.SetTooltipText("Фильтр списка по статусу хоста (обновляется после Ping и запусков)")
         u.statusCombo.Connect("changed", func() {
@@ -253,6 +266,8 @@ func newHostsUI() *HostsUI {
                         u.statusFilter = "run"
                 case 4:
                         u.statusFilter = "none"
+                case 5: // v1.25.0: warn — «Есть замечания»
+                        u.statusFilter = "warn"
                 default:
                         u.statusFilter = ""
                 }
@@ -282,6 +297,20 @@ func newHostsUI() *HostsUI {
         })
         selRow.PackStart(btnSelAll, false, false, 0)
         selRow.PackStart(btnSelNone, false, false, 0)
+
+        // v1.25.0: кнопка «Колонки» — меню видимости колонок таблицы
+        // (gtk.MenuButton с gtk.Menu из gtk.CheckMenuItem). Сами пункты
+        // добавляются в buildColsMenu ПОСЛЕ построения дерева хостов —
+        // нужны ссылки на колонки. Видимость сохраняется в
+        // Settings.HostCols (список видимых ключей); пустой список =
+        // все колонки видны.
+        colBtn, colErr := gtk.MenuButtonNew()
+        if colErr == nil && colBtn != nil {
+                colBtn.SetLabel("Колонки")
+                addClass(colBtn, "actbtn")
+                colBtn.SetTooltipText("Какие колонки показывать в таблице хостов")
+                selRow.PackStart(colBtn, false, false, 0)
+        }
         midBox.PackStart(selRow, false, false, 0)
 
         u.hostTree, u.hostStore = makeHostTree(func(pathStr string) {
@@ -309,6 +338,21 @@ func newHostsUI() *HostsUI {
                         sel.SelectIter(iter)
                 }
         })
+        // v1.25.0: ссылки на переключаемые колонки (меню «Колонки») и
+        // восстановление сохранённой видимости. Порядок колонок дерева
+        // фиксирован (см. makeHostTree): 0=чекбокс, 1=статус, 2=Хост,
+        // 3=IP(скр.), 4=Группа, 5=цвет(скр.), 6=★. Служебные (IP, цвет)
+        // в меню не входят.
+        u.colRefs = map[string]*gtk.TreeViewColumn{
+                "status": u.hostTree.GetColumn(1),
+                "host":   u.hostTree.GetColumn(2),
+                "group":  u.hostTree.GetColumn(4),
+                "fav":    u.hostTree.GetColumn(6),
+        }
+        u.applyHostCols()
+        if colBtn != nil {
+                u.buildColsMenu(colBtn)
+        }
         // v1.23.0: подсказка строки — статус/группа/среда/метки (раньше
         // статус был виден только «маленькой точкой в колонке Группа»)
         u.hostTree.Connect("query-tooltip", func(tv *gtk.TreeView, x, y int, kb bool, tip *gtk.Tooltip) bool {
@@ -380,11 +424,22 @@ func newHostsUI() *HostsUI {
                 })
         })
 
-        // двойной клик — редактирование имени/адреса/группы
+        // v1.25.0: двойной клик — карточка компьютера. Редактирование
+        // осталось на кнопке «Изменить» и внутри самой карточки. Обработчик
+        // не конфликтует с чекбоксами (CellRendererToggle «toggled» срабатывает
+        // раньше и не активирует строку) и с DnD (перетаскивание начинается
+        // с button-press, активация — по отпусканию без сдвига).
         u.hostTree.Connect("row-activated", func(_ *gtk.TreeView, path *gtk.TreePath, _ *gtk.TreeViewColumn) {
                 if m, ok := treeModelOf(u.hostTree); ok {
                         if iter, err := m.GetIter(path); err == nil {
-                                u.editHostDialog(iterGetString(m, iter, HCOL_IP))
+                                ip := iterGetString(m, iter, HCOL_IP)
+                                if ip == "" {
+                                        return
+                                }
+                                if app != nil && app.cardUI != nil {
+                                        app.cardUI.showFor(ip)
+                                }
+                                app.activateNav("hostcard")
                         }
                 }
         })
@@ -467,6 +522,41 @@ func newHostsUI() *HostsUI {
         sh.SetVExpand(true)
         midBox.PackStart(sh, true, true, 0)
 
+        // v1.25.0: плавающая панель выделения — gtk.Revealer под таблицей
+        // хостов. Появляется (reveal_child), когда отмечен хотя бы один хост:
+        // быстрые действия над выбором не требуют поиска кнопок на вкладке
+        // «Действия». Обновляется из syncSelCheckboxes (updateSelBar).
+        selBar := boxNew(gtk.ORIENTATION_HORIZONTAL, 6)
+        addClass(selBar, "selbar")
+        u.selLbl = labelNew("Выбрано: 0")
+        selBar.PackStart(u.selLbl, false, false, 0)
+        mkSelBtn := func(label, tip string, danger bool, fn func()) *gtk.Button {
+                b := buttonNew(label)
+                b.SetTooltipText(tip)
+                if danger {
+                        addClass(b, "destructive")
+                } else {
+                        addClass(b, "actbtn")
+                }
+                b.Connect("clicked", func() { fn() })
+                return b
+        }
+        selBar.PackStart(mkSelBtn("Терминалы", "Открыть мульти-терминалы для отмеченных хостов", false,
+                func() { app.activateNav("multiterm") }), false, false, 0)
+        selBar.PackStart(mkSelBtn("Плейбук", "Перейти к плейбуку — отмеченные хосты станут целью", false,
+                func() { app.activateNav("playbook") }), false, false, 0)
+        selBar.PackStart(mkSelBtn("Сравнить", "Сравнить отмеченные компьютеры по параметрам", false,
+                func() { showCompareDialog() }), false, false, 0)
+        selBar.PackStart(mkSelBtn("Сменить группу", "Перенести отмеченные хосты в другую группу", false,
+                func() { u.changeGroupDialog() }), false, false, 0)
+        selBar.PackStart(mkSelBtn("Удалить", "Удалить отмеченные хосты (с подтверждением)", true,
+                func() { u.deleteSelected() }), false, false, 0)
+        u.selReveal, _ = gtk.RevealerNew()
+        u.selReveal.SetTransitionType(gtk.REVEALER_TRANSITION_TYPE_SLIDE_UP)
+        u.selReveal.SetRevealChild(false)
+        u.selReveal.Add(selBar)
+        midBox.PackStart(u.selReveal, false, false, 0)
+
         addRow := boxNew(gtk.ORIENTATION_HORIZONTAL, 4)
         u.addEntry, _ = gtk.EntryNew()
         u.addEntry.SetWidthChars(8) // v1.13.2: компактный минимум ряда добавления
@@ -480,7 +570,7 @@ func newHostsUI() *HostsUI {
         btnAdd.Connect("clicked", func() { u.addFromEntry() })
         u.addEntry.Connect("activate", func() { u.addFromEntry() })
         btnEdit := buttonNew("Изменить")
-        btnEdit.SetTooltipText("Изменить имя, адрес и группу выбранного хоста (или двойной клик по строке)")
+        btnEdit.SetTooltipText("Изменить имя, адрес и группу выбранного хоста (двойной клик теперь открывает карточку — v1.25.0)")
         btnEdit.Connect("clicked", func() {
                 ips := u.selectedHosts()
                 if len(ips) == 0 {
@@ -1100,7 +1190,7 @@ func (u *HostsUI) refreshHostList() {
                 if tags != "" {
                         tip += "\nМетки: " + xmlEscapeStr(tags)
                 }
-                tip += fmt.Sprintf("\n<i>Чекбокс — отметить хост, двойной клик — изменить</i>")
+                tip += fmt.Sprintf("\n<i>Чекбокс — отметить хост, двойной клик — карточка</i>")
                 iter := u.hostStore.Append()
                 _ = u.hostStore.Set(iter,
                         []int{HCOL_STATUS, HCOL_DISP, HCOL_IP, HCOL_GROUP, HCOL_COLOR, HCOL_TAGS, HCOL_FAV, HCOL_SEL, HCOL_TIP},
@@ -1162,9 +1252,145 @@ func (u *HostsUI) syncSelCheckboxes() {
                 _ = u.hostStore.SetValue(iter, HCOL_SEL, checked)
                 ok2 = m.IterNext(iter)
         }
+        // v1.25.0: плавающая панель выделения — «Выбрано: N» и видимость
+        u.updateSelBar()
 }
 
+// updateSelBar — v1.25.0: обновляет плавающую панель выделения под списком
+// хостов (текст «Выбрано: N» и reveal_child = отмечено больше нуля).
+func (u *HostsUI) updateSelBar() {
+        if u == nil || u.selReveal == nil || u.selLbl == nil {
+                return
+        }
+        n := len(u.selectedHosts())
+        u.selLbl.SetText(fmt.Sprintf("Выбрано: %d", n))
+        u.selReveal.SetRevealChild(n > 0)
+}
+
+// hostMetricPct — последние метрики хоста из кэша монитора (v1.25.0):
+// SSH не вызывается — читается monUI.hist (последняя точка замера) под
+// мьютексом монитора. ok=false, если мониторинг ещё не построен или по
+// этому хосту данных нет. Вызывать в главном потоке (перед построением
+// моделей/диалогов) — чтение под мьютексом короткое, но блокирующее.
+func hostMetricPct(ip string) (cpu, ram, disk float64, ok bool) {
+        if app == nil || app.monUI == nil {
+                return 0, 0, 0, false
+        }
+        app.monUI.mu.Lock()
+        defer app.monUI.mu.Unlock()
+        pts := app.monUI.hist[ip]
+        if len(pts) == 0 {
+                return 0, 0, 0, false
+        }
+        last := pts[len(pts)-1]
+        return last.cpu, last.ram, last.disk, true
+}
+
+// hostMatchesFilter — фильтр поиска по списку хостов (v1.25.0: умные
+// токены через пробел; одиночный свободный текст работает как раньше).
+// Поддерживаемые токены:
+//   status:online / status:offline / status:problem — статус хоста
+//     (online = «ok»/«run», offline = «fail»/«», problem = «warn»);
+//   cpu:>N, cpu:<N, ram:>N, ram:<N, disk:>N, disk:<N — метрики из кэша
+//     монитора; пока данных нет (hostMetricPct ok=false) токен не совпадает;
+//   group:текст — подстрока в группе (без учёта регистра);
+//   os:текст — подстрока в метках/имени/группе (отдельного поля ОС в
+//     модели нет — ищем честно, что есть);
+//   fav:yes / fav:no — избранные хосты.
+// Всё остальное — свободный текст (имя/IP/группа/среда/метки, прежнее
+// поведение v1.22). Все токены должны совпасть одновременно (И);
+// пустой фильтр совпадает со всем.
 func hostMatchesFilter(h HostEntry, filter string) bool {
+        for _, tok := range strings.Fields(filter) {
+                switch {
+                case tok == "status:online":
+                        if h.Status != "ok" && h.Status != "run" {
+                                return false
+                        }
+                case tok == "status:offline":
+                        if h.Status != "fail" && h.Status != "" {
+                                return false
+                        }
+                case tok == "status:problem":
+                        if h.Status != "warn" {
+                                return false
+                        }
+                case strings.HasPrefix(tok, "fav:"):
+                        if h.Fav != (strings.TrimPrefix(tok, "fav:") == "yes") {
+                                return false
+                        }
+                case strings.HasPrefix(tok, "group:"):
+                        if !strings.Contains(strings.ToLower(h.Group), strings.TrimPrefix(tok, "group:")) {
+                                return false
+                        }
+                case strings.HasPrefix(tok, "os:"):
+                        needle := strings.TrimPrefix(tok, "os:")
+                        hay := strings.ToLower(h.Name + " " + h.Group)
+                        hit := strings.Contains(hay, needle)
+                        if !hit {
+                                for _, t := range h.Tags {
+                                        if strings.Contains(strings.ToLower(t), needle) {
+                                                hit = true
+                                                break
+                                        }
+                                }
+                        }
+                        if !hit {
+                                return false
+                        }
+                case strings.HasPrefix(tok, "cpu:"), strings.HasPrefix(tok, "ram:"), strings.HasPrefix(tok, "disk:"):
+                        kind := tok[:3]
+                        val := tok[4:]
+                        op := ">="
+                        switch {
+                        case strings.HasPrefix(val, ">"):
+                                op, val = ">", val[1:]
+                        case strings.HasPrefix(val, "<"):
+                                op, val = "<", val[1:]
+                        }
+                        num, err := strconv.ParseFloat(val, 64)
+                        if err != nil {
+                                // узнаваемый префикс с нечисловым значением —
+                                // хост не подходит (предсказуемо для power-user'ов)
+                                return false
+                        }
+                        cpu, ram, disk, ok := hostMetricPct(h.IP)
+                        if !ok {
+                                return false // данных монитора ещё нет
+                        }
+                        v := cpu
+                        if kind == "ram" {
+                                v = ram
+                        } else if kind == "disk" {
+                                v = disk
+                        }
+                        switch op {
+                        case ">":
+                                if !(v > num) {
+                                        return false
+                                }
+                        case "<":
+                                if !(v < num) {
+                                        return false
+                                }
+                        default: // >=
+                                if !(v >= num) {
+                                        return false
+                                }
+                        }
+                default:
+                        // свободный текст — прежнее поведение (обратная совместимость)
+                        if !hostMatchesFree(h, tok) {
+                                return false
+                        }
+                }
+        }
+        return true
+}
+
+// hostMatchesFree — свободный текст в hostMatchesFilter (прежнее поведение:
+// имя/IP/группа/среда и метки, «prod» или «#prod»).
+func hostMatchesFree(h HostEntry, filter string) bool {
         for _, s := range []string{h.IP, h.Name, h.Group, h.Env} {
                 if strings.Contains(strings.ToLower(s), filter) {
                         return true
@@ -1563,6 +1789,188 @@ func (u *HostsUI) deleteSelected() {
         logf("ok", "🗑 Удалено хостов: %d", len(ips))
 }
 
+// hostColDefs — переключаемые колонки таблицы хостов для меню «Колонки»
+// (v1.25.0). Ключи сохраняются в Settings.HostCols (список ВИДИМЫХ
+// колонок); заголовки — подписи пунктов меню.
+var hostColDefs = []struct {
+        key, title string
+}{
+        {"status", "Статус"},
+        {"host", "Хост"},
+        {"group", "Группа"},
+        {"fav", "★ Избранное"},
+}
+
+// applyHostCols — v1.25.0: применяет сохранённую видимость колонок.
+// Пустой Settings.HostCols = все колонки видны (поведение по умолчанию
+// и обратная совместимость со старыми сохранениями).
+func (u *HostsUI) applyHostCols() {
+        if u.hostTree == nil || len(u.colRefs) == 0 {
+                return
+        }
+        visible := store.State.Settings.HostCols
+        if len(visible) == 0 {
+                for _, def := range hostColDefs {
+                        if col := u.colRefs[def.key]; col != nil {
+                                col.SetVisible(true)
+                        }
+                }
+                return
+        }
+        set := make(map[string]bool, len(visible))
+        for _, k := range visible {
+                set[k] = true
+        }
+        for _, def := range hostColDefs {
+                if col := u.colRefs[def.key]; col != nil {
+                        col.SetVisible(set[def.key])
+                }
+        }
+}
+
+// saveHostCols — v1.25.0: сохраняет текущую видимость колонок в настройки.
+func (u *HostsUI) saveHostCols() {
+        var vis []string
+        for _, def := range hostColDefs {
+                if col := u.colRefs[def.key]; col != nil && col.GetVisible() {
+                        vis = append(vis, def.key)
+                }
+        }
+        store.State.Settings.HostCols = vis
+        _ = store.Save()
+}
+
+// buildColsMenu — v1.25.0: заполняет gtk.Menu пунктов gtk.CheckMenuItem
+// по колонкам таблицы (кнопка «Колонки» в тулбаре списка хостов).
+func (u *HostsUI) buildColsMenu(mb *gtk.MenuButton) {
+        if mb == nil || len(u.colRefs) == 0 {
+                return
+        }
+        menu, err := gtk.MenuNew()
+        if err != nil || menu == nil {
+                return
+        }
+        for _, def := range hostColDefs {
+                key := def.key
+                mi, e := gtk.CheckMenuItemNewWithLabel(def.title)
+                if e != nil || mi == nil {
+                        continue
+                }
+                if col := u.colRefs[key]; col != nil && col.GetVisible() {
+                        mi.SetActive(true)
+                }
+                mi.Connect("toggled", func() {
+                        col := u.colRefs[key]
+                        if col == nil {
+                                return
+                        }
+                        col.SetVisible(mi.GetActive())
+                        u.saveHostCols()
+                        logf("info", "🗂 Колонка «%s»: %s",
+                                def.title, map[bool]string{true: "показана", false: "скрыта"}[mi.GetActive()])
+                })
+                menu.Append(mi)
+        }
+        menu.ShowAll()
+        mb.SetPopup(menu)
+}
+
+// changeGroupDialog — v1.25.0: быстрый перенос отмеченных хостов в другую
+// группу (кнопка «Сменить группу» плавающей панели выделения).
+func (u *HostsUI) changeGroupDialog() {
+        ips := u.selectedHosts()
+        if len(ips) == 0 {
+                warnDialog(app.window, "Сначала отметьте хосты в списке")
+                return
+        }
+        groups := store.Groups()
+        if len(groups) == 0 {
+                warnDialog(app.window, "Нет ни одной группы — создайте её на панели «Группы»")
+                return
+        }
+        d, err := gtk.DialogNewWithButtons("Сменить группу", app.window, gtk.DIALOG_MODAL,
+                []interface{}{"Перенести", gtk.RESPONSE_ACCEPT},
+                []interface{}{"Отмена", gtk.RESPONSE_CANCEL},
+        )
+        if err != nil || d == nil {
+                return
+        }
+        defer d.Destroy()
+        registerModal(d)
+        d.SetDefaultSize(380, 150)
+        box, _ := d.GetContentArea()
+        box.SetMarginStart(12)
+        box.SetMarginEnd(12)
+        box.SetMarginTop(10)
+        box.SetMarginBottom(6)
+        head := labelNew(fmt.Sprintf("Перенести %d хост(ов) в группу:", len(ips)))
+        head.SetXAlign(0)
+        box.PackStart(head, false, false, 4)
+        grpC, _ := gtk.ComboBoxTextNew()
+        for _, g := range groups {
+                grpC.AppendText(g)
+        }
+        grpC.SetActive(0)
+        box.PackStart(grpC, false, false, 4)
+        box.ShowAll()
+        if d.Run() == gtk.RESPONSE_ACCEPT {
+                g := ""
+                if grpC.GetActive() >= 0 {
+                        g = grpC.GetActiveText()
+                }
+                if g == "" {
+                        return
+                }
+                n := 0
+                for _, ip := range ips {
+                        if h := store.FindHost(ip); h != nil {
+                                // адрес и имя сохраняются, меняется только группа
+                                if err := store.UpdateHost(h.IP, h.IP, h.Name, g); err == nil {
+                                        n++
+                                }
+                        }
+                }
+                if n > 0 {
+                        _ = store.AddGroup(g)
+                        _ = store.Save()
+                        u.refreshAll()
+                        logf("ok", "↷ %d хост(ов) → группа «%s»", n, g)
+                }
+        }
+}
+
+// ApplyStatusFilter — v1.25.0 (контракт для страницы «Обзор», dashboard.go):
+// программно выставить фильтр статуса списка хостов.
+// kind: "all" | "online" | "offline" | "problem".
+// Метод ничего не паникует, если UI ещё не построен: при отсутствии combo
+// фильтр выставляется напрямую, при построенном — через SetActive (его
+// обработчик сам выставит фильтр и перезальёт список).
+func (u *HostsUI) ApplyStatusFilter(kind string) {
+        if u == nil {
+                return
+        }
+        var idx int
+        var filt string
+        switch kind {
+        case "online":
+                idx, filt = 1, "ok"
+        case "offline":
+                idx, filt = 2, "fail"
+        case "problem":
+                idx, filt = 5, "warn" // пункт «● Проблемные», v1.25.0
+        default: // all
+                idx, filt = 0, ""
+        }
+        if u.statusCombo != nil {
+                // SetActive вызывает «changed» только при смене пункта, поэтому
+                // фильтр и перезаливка делаются явно — двойной refresh
+                // идемпотентен (выделение восстанавливается).
+                u.statusCombo.SetActive(idx)
+        }
+        u.statusFilter = filt
+        u.refreshHostList()
+}
+
 // updateStatusRow updates a host row badge after background work.
 func (u *HostsUI) updateStatusRow(ip, status string) {
         store.SetHostStatus(ip, status)
@@ -1587,6 +1995,11 @@ func (u *HostsUI) updateStatusRow(ip, status string) {
                         ok2 = m.IterNext(iter)
                 }
         })
+        // v1.25.0: счётчик «колокольчика» в шапке пересчитывается после
+        // смены статуса (nil-safe — updateBell сам уходит в glibIdle)
+        if app != nil {
+                app.updateBell()
+        }
 }
 
 func (u *HostsUI) resetAllStatus() {

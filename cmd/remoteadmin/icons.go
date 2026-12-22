@@ -441,6 +441,34 @@ var iconPainters = map[string]func(b *icoBuf){
                 // наконечник: треугольник вниз-влево, кончик (8.6, 15.6)
                 b.triFill(8.6, 15.6, 11.55, 12.65, 13.75, 14.85)
         },
+
+        // ---- v1.25.0 «Enterprise Desktop 2.0»: новые значки ----
+
+        // dashboard «Обзор»: сетка 2×2 плиток, правая нижняя — залитая
+        // (как в макете remoteadmin3.html)
+        "dash": func(b *icoBuf) {
+                b.rrectStroke(3.2, 3.2, 7.4, 7.4, 1.9, icoSW)
+                b.rrectStroke(13.4, 3.2, 7.4, 7.4, 1.9, icoSW)
+                b.rrectStroke(3.2, 13.4, 7.4, 7.4, 1.9, icoSW)
+                b.rrectFill(13.4, 13.4, 7.4, 7.4, 2.1)
+        },
+        // «гамбургер» — свернуть/развернуть сайдбар
+        "menu": func(b *icoBuf) {
+                b.polyline([][2]float64{{4.0, 7.0}, {20.0, 7.0}}, icoSW)
+                b.polyline([][2]float64{{4.0, 12.0}, {20.0, 12.0}}, icoSW)
+                b.polyline([][2]float64{{4.0, 17.0}, {20.0, 17.0}}, icoSW)
+        },
+        // колокольчик уведомлений: верхний купол + юбка + язычок
+        "bell": func(b *icoBuf) {
+                b.arc(12, 12.2, 6.3, math.Pi+0.22, 2*math.Pi-0.22, icoSW)
+                b.polyline([][2]float64{{5.9, 11.8}, {5.6, 14.6}, {18.4, 14.6}, {18.1, 11.8}}, icoSW)
+                b.circleFill(12, 17.3, 1.5)
+        },
+        // лупа глобального поиска (Ctrl+K)
+        "search": func(b *icoBuf) {
+                b.circleStroke(10.6, 10.6, 5.6, icoSW)
+                b.polyline([][2]float64{{14.9, 14.9}, {19.3, 19.3}}, icoSW)
+        },
 }
 
 // iconRGBA renders an icon kind in the given hex color at given pixel size.

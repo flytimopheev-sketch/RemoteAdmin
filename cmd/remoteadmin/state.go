@@ -23,6 +23,7 @@ type HostEntry struct {
         Tags   []string `json:"tags,omitempty"`   // метки для фильтрации («prod», «web»)
         Fav    bool     `json:"fav,omitempty"`    // избранное (звёздочка)
         Env    string   `json:"env,omitempty"`    // среда: "", "Тест", "Стейдж", "Продакшен" — цветной бейдж рядом с хостом
+        Notes  string   `json:"notes,omitempty"` // v1.25.0: административные заметки (вкладка «Заметки» карточки компьютера)
 }
 
 // hostEnvs — список сред окружения: используется в редакторе хоста,
@@ -384,6 +385,20 @@ type Settings struct {
         EmailDigestTime  string `json:"email_digest_time,omitempty"`    // "08:00"
         EmailHTML        bool   `json:"email_html,omitempty"`           // письма с логотипом (HTML); false = простой текст
         LastDigestDate   string `json:"last_digest_date,omitempty"`     // дата последней ежедневной сводки
+
+        // --- v1.25.0 «Enterprise Desktop 2.0» ---
+        SidebarCollapsed bool           `json:"sidebar_collapsed,omitempty"` // сайдбар 64px (только иконки)
+        HostCols         []string       `json:"host_cols,omitempty"`         // видимые колонки таблицы хостов ( hosts_columns.go )
+        DashWidgets      []WidgetConfig `json:"dash_widgets,omitempty"`      // видимость/порядок виджетов «Обзора» (dashboard.go)
+}
+
+// WidgetConfig — конфигурация виджета страницы «Обзор» (v1.25.0, Этап 3
+// ТЗ «Новый дизайн»): видимость и порядок настраиваются в диалоге
+// «Виджеты» (список с чекбоксами и кнопками ↑/↓), хранится в state.json.
+type WidgetConfig struct {
+        ID      string `json:"id"`
+        Visible bool   `json:"visible"`
+        Order   int    `json:"order"`
 }
 
 func defaultSettings() Settings {
@@ -609,7 +624,10 @@ func (s *StateStore) applyLoadedJSON(data []byte) {
                 s.State = st
                 return
         }
-        if st.Settings == (Settings{}) {
+        // v1.25.0: Settings больше не сравним (срезы HostCols/DashWidgets),
+        // нулевое значение определяем по ключевым полям — как раньше,
+        // старый state.json без блока settings получает дефолты.
+        if st.Settings.Theme == "" && st.Settings.ConnectTimeout == 0 {
                 st.Settings = defaultSettings()
         }
         if st.Version == 0 {
