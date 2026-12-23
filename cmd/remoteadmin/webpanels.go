@@ -19,7 +19,7 @@ import (
         "io"
         "net/http"
         "net"
-	"net/url"
+        "net/url"
         "os"
         "os/exec"
         "path/filepath"
@@ -306,9 +306,33 @@ func (u *PanelsUI) makeTile(p WebPanel) gtk.IWidget {
                 return false
         })
 
-        // контейнер: плитка + кнопка-карандаш в правом верхнем углу
+        // контейнер: плитка + кнопки в правом верхнем углу. v1.27.0
+        // (пункт 3 remote.txt): у панелей с авторизацией появились кнопки
+        // «скопировать логин» и «скопировать пароль» — userinfo-подстановка
+        // работает не для всех браузеров/форм входа, а скопированные
+        // креды можно вставить в любую форму входа вручную.
         ov, _ := gtk.OverlayNew()
         ov.Add(tile)
+
+        corner := boxNew(gtk.ORIENTATION_VERTICAL, 4)
+        if p.Auth {
+                if user := strings.TrimSpace(p.User); user != "" {
+                        bUser, _ := NewIconButton("user", "Копировать логин: "+user)
+                        addClass(bUser, "paneltile-edit")
+                        bUser.Connect("clicked", func() {
+                                copyPanelText(user, "Логин панели «"+p.Name+"» скопирован")
+                        })
+                        corner.PackStart(bUser, false, false, 0)
+                }
+                if pass := store.PanelPass(p.ID); pass != "" {
+                        bPass, _ := NewIconButton("shield", "Копировать пароль панели в буфер обмена")
+                        addClass(bPass, "paneltile-edit")
+                        bPass.Connect("clicked", func() {
+                                copyPanelText(pass, "Пароль панели «"+p.Name+"» скопирован в буфер обмена")
+                        })
+                        corner.PackStart(bPass, false, false, 0)
+                }
+        }
         edit, _ := gtk.ButtonNew()
         eimg, _ := gtk.ImageNew()
         setIcon(eimg, "pencil", currentPalette().Dim, 13)
@@ -316,12 +340,13 @@ func (u *PanelsUI) makeTile(p WebPanel) gtk.IWidget {
         edit.Add(eimg)
         addClass(edit, "paneltile-edit")
         edit.SetTooltipText("Изменить «" + p.Name + "»")
-        edit.SetHAlign(gtk.ALIGN_END)
-        edit.SetVAlign(gtk.ALIGN_START)
-        edit.SetMarginTop(6)
-        edit.SetMarginEnd(6)
         edit.Connect("clicked", func() { u.editDialog(&p) })
-        ov.AddOverlay(edit)
+        corner.PackStart(edit, false, false, 0)
+        corner.SetHAlign(gtk.ALIGN_END)
+        corner.SetVAlign(gtk.ALIGN_START)
+        corner.SetMarginTop(6)
+        corner.SetMarginEnd(6)
+        ov.AddOverlay(corner)
         return ov
 }
 
@@ -340,6 +365,19 @@ func (u *PanelsUI) tileMenu(p WebPanel) {
                 menu.Append(it)
         }
         mi("Открыть в браузере", func() { u.openPanel(p) })
+        // v1.27.0 (пункт 3 remote.txt): копирование кредов из меню плитки
+        if p.Auth {
+                if user := strings.TrimSpace(p.User); user != "" {
+                        mi("Копировать логин", func() {
+                                copyPanelText(user, "Логин панели «"+p.Name+"» скопирован")
+                        })
+                }
+                if pass := store.PanelPass(p.ID); pass != "" {
+                        mi("Копировать пароль", func() {
+                                copyPanelText(pass, "Пароль панели «"+p.Name+"» скопирован в буфер обмена")
+                        })
+                }
+        }
         mi("Изменить…", func() { u.editDialog(&p) })
         mi("Дублировать", func() {
                 np := p
@@ -398,6 +436,23 @@ func copyPanelIcon(id, src string) (string, error) {
                 return "", err
         }
         return dst, nil
+}
+
+// copyPanelText — скопировать строку в буфер обмена (v1.27.0, пункт 3
+// remote.txt: у плиток веб-панелей не было кнопок «скопировать логин и
+// пароль»). okMsg — сообщение в журнал и строку состояния; пароль сам
+// в журнал и статус НЕ пишется, только факт копирования.
+func copyPanelText(s, okMsg string) bool {
+        cb, err := gtk.ClipboardGet(gdk.SELECTION_CLIPBOARD)
+        if err != nil || cb == nil {
+                return false
+        }
+        cb.SetText(s)
+        logf("ok", "📋 %s", okMsg)
+        if app != nil {
+                app.setStatus(okMsg)
+        }
+        return true
 }
 
 // openPanel — открыть адрес ресурса в браузере по умолчанию; при
@@ -545,7 +600,10 @@ func (u *PanelsUI) editDialog(p *WebPanel) {
         grid.attach(passRow, 1, row, 1, 1)
         row++
 
-        hint := labelNew("Пароль хранится только на этом компьютере — зашифрованный AES-256-GCM в state.json.\nПри открытии панели логин и пароль подставляются в адрес автоматически.\n«Сохранить и проверить» откроет адрес и покажет код ответа сервера.")
+        hint := labelNew("Пароль хранится только на этом компьютере — зашифрованный AES-256-GCM в state.json.\n" +
+                "Логин и пароль копируются кнопками в углу плитки или в её правом клике;\n" +
+                "для Basic-авторизации они подставляются в адрес автоматически.\n" +
+                "«Сохранить и проверить» откроет адрес и покажет код ответа сервера.")
         addClass(hint, "ramuted")
         hint.SetXAlign(0)
         hint.SetLineWrap(true)
@@ -866,48 +924,48 @@ func httpProbe(u string, auth bool, user, pass string) (int, time.Duration, erro
 // panelStatusProbe — фоновая проверка TCP-порта веб-панели и обновление
 // точки-статуса на плитке (Блок 2 п.2 доработки). GUI не блокируется.
 func panelStatusProbe(rawURL string, lbl *gtk.Label) {
-	go func() {
-		addr := hostPortOfURL(rawURL)
-		ok := false
-		if addr != "" {
-			c, err := net.DialTimeout("tcp", addr, 3*time.Second)
-			if err == nil {
-				ok = true
-				_ = c.Close()
-			}
-		}
-		glibIdle(func() {
-			if lbl == nil {
-				return
-			}
-			p := currentPalette()
-			if ok {
-				lbl.SetMarkup(fmt.Sprintf(
-					"<span foreground=\"%s\">●</span> <span foreground=\"%s\">онлайн</span>",
-					p.Ok, p.Dim))
-			} else {
-				lbl.SetMarkup(fmt.Sprintf(
-					"<span foreground=\"%s\">●</span> <span foreground=\"%s\">недоступен</span>",
-					p.Danger, p.Dim))
-			}
-		})
-	}()
+        go func() {
+                addr := hostPortOfURL(rawURL)
+                ok := false
+                if addr != "" {
+                        c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+                        if err == nil {
+                                ok = true
+                                _ = c.Close()
+                        }
+                }
+                glibIdle(func() {
+                        if lbl == nil {
+                                return
+                        }
+                        p := currentPalette()
+                        if ok {
+                                lbl.SetMarkup(fmt.Sprintf(
+                                        "<span foreground=\"%s\">●</span> <span foreground=\"%s\">онлайн</span>",
+                                        p.Ok, p.Dim))
+                        } else {
+                                lbl.SetMarkup(fmt.Sprintf(
+                                        "<span foreground=\"%s\">●</span> <span foreground=\"%s\">недоступен</span>",
+                                        p.Danger, p.Dim))
+                        }
+                })
+        }()
 }
 
 // hostPortOfURL — «хост:порт» из URL панели (порт по умолчанию из схемы).
 func hostPortOfURL(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	if u.Port() != "" {
-		return u.Host
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return u.Host + ":443"
-	case "http":
-		return u.Host + ":80"
-	}
-	return u.Host + ":8080"
+        u, err := url.Parse(strings.TrimSpace(raw))
+        if err != nil || u.Host == "" {
+                return ""
+        }
+        if u.Port() != "" {
+                return u.Host
+        }
+        switch strings.ToLower(u.Scheme) {
+        case "https":
+                return u.Host + ":443"
+        case "http":
+                return u.Host + ":80"
+        }
+        return u.Host + ":8080"
 }

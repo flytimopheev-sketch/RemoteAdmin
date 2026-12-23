@@ -403,10 +403,11 @@ func textViewDialog(parent *gtk.Window, title, content string, editable bool) (s
         box.PackStart(hint, false, false, 2)
         box.ShowAll()
 
-        // Ctrl+S сохраняет
+        // Ctrl+S сохраняет (v1.27.0: и в русской раскладке — «ы»)
         tv.Connect("key-press-event", func(_ *gtk.TextView, ev *gdk.Event) bool {
                 ke := gdk.EventKeyNewFromEvent(ev)
-                if editable && ke.State()&gdk.CONTROL_MASK != 0 && ke.KeyVal() == gdk.KEY_s {
+                if editable && ke.State()&gdk.CONTROL_MASK != 0 &&
+                        keyIs(ke, gdk.KEY_s, gdk.KEY_Cyrillic_yeru) {
                         d.Response(gtk.RESPONSE_ACCEPT)
                         return true
                 }

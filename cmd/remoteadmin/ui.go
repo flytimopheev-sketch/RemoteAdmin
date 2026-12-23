@@ -1226,12 +1226,13 @@ func buildApp(selftest bool) error {
                 state := ke.State()
                 if state&gdk.CONTROL_MASK != 0 {
                         // v1.25.0 (Этап 2 ТЗ «Новый дизайн»): Ctrl+K — глобальная
-                        // палитра команд (palette.go).
-                        if ke.KeyVal() == gdk.KEY_k {
+                        // палитра команд (palette.go). v1.27.0: работает и в
+                        // русской раскладке (K → л), а не только в латинской.
+                        if keyIs(ke, gdk.KEY_k, gdk.KEY_Cyrillic_el) {
                                 openCommandPalette()
                                 return true
                         }
-                        if ke.KeyVal() == gdk.KEY_f && app.hostsUI != nil {
+                        if keyIs(ke, gdk.KEY_f, gdk.KEY_Cyrillic_a) && app.hostsUI != nil {
                                 app.hostsUI.search.GrabFocus()
                                 return true
                         }
@@ -1259,7 +1260,14 @@ func buildApp(selftest bool) error {
         mid.PackStart(edgeStrip("left"), false, false, 0)
 
         content := boxNew(gtk.ORIENTATION_VERTICAL, 0)
-        mid.PackStart(content, true, true, 0)
+        // v1.27.0 (пункт 4 remote.txt — «Ctrl K не работает»): content
+        // обёрнут в GtkOverlay — палитра команд стала оверлеем ВНУТРИ
+        // главного окна (palette.go). Раньше это было отдельным
+        // toplevel-окном, которое под X11 без композитора не
+        // перерисовывалось поверх RGBA-окна: вместо палитры — чёрный блок.
+        contentOverlay, _ := gtk.OverlayNew()
+        mid.PackStart(contentOverlay, true, true, 0)
+        contentOverlay.Add(content)
         content.PackStart(buildHeader(), false, false, 0)
 
         main := boxNew(gtk.ORIENTATION_HORIZONTAL, 0)
@@ -1351,10 +1359,15 @@ func buildApp(selftest bool) error {
         app.pages.AddNamed(app.cardUI.widget, "hostcard")
 
         app.activateNav("dash")
+        // v1.27.0: оверлей палитры команд Ctrl+K строится после всех страниц
+        buildPaletteOverlay(contentOverlay)
         // восстановление последней сессии: геометрия окна, активная вкладка,
         // выбор хостов и группы (сохраняются при выходе — appQuit/destroy)
         app.restoreSession(selftest)
         win.ShowAll()
+        // v1.27.0: ShowAll открывает и оверлей палитры — гасим его сразу
+        // (дальше палитра появляется только по Ctrl+K / клику по поиску)
+        paletteClose()
         // положения разделителей восстанавливаем после первого выделения
         restorePanedPositions()
 

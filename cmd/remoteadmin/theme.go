@@ -419,7 +419,7 @@ window, dialog, messagedialog, menu, popover, tooltip { font-family: "Inter", "M
 .raheader { background-color: %s; border-radius: 14px 14px 0 0; padding: 8px 12px 7px 12px; }
 .raheader label.title { font-size: 14px; font-weight: 600; color: %s; }
 .raheader label.subtitle { color: %s; font-size: 10px; font-weight: 600; padding-top: 2px; }
-.raheader button { background-color: transparent; background-image: none; border-color: transparent; padding: 4px 8px; }
+.raheader button { background-color: transparent; background-image: none; border-color: transparent; padding: 4px 8px; min-height: 24px; }
 .raheader button:hover { background-color: %s; }
 .logochip { background-image: linear-gradient(to bottom right, %s, %s); color: #ffffff; border-radius: 7px; font-weight: 700; font-size: 11px; padding: 3px 7px; text-shadow: none; }
 .verchip { background-color: %s; color: %s; border-radius: 6px; padding: 1px 7px; font-size: 10px; font-weight: 600; border: 1px solid %s; }
@@ -461,7 +461,7 @@ window, dialog, messagedialog, menu, popover, tooltip { font-family: "Inter", "M
         // v1.15.0: почта разработчика в «О программе» — аккуратная ссылка
         // без системного значка-звенья
         w(`
-.ramail { background-color: transparent; background-image: none; border: none; padding: 0; margin: 0; }
+.ramail { background-color: transparent; background-image: none; border: none; padding: 0; margin: 0; min-height: 0; }
 .ramail label { color: %s; font-size: 12px; font-weight: 600; text-shadow: none; }
 .ramail image { -gtk-icon-transform: scale(0); }
 `, p.Accent)
@@ -501,7 +501,7 @@ frame > label { color: %s; font-weight: 600; font-size: 11px; padding: 0 4px; }
 .termhead { font-size: 11px; font-weight: 600; padding: 0 2px 3px 2px; }
 .termcell textview, .termcell textview text { background-color: %s; color: %s; border-radius: 8px; }
 .termcell checkbutton label { font-size: 10px; color: %s; }
-.termclose { padding: 0 6px; margin-left: 4px; font-size: 11px; }
+.termclose { padding: 0 6px; margin-left: 4px; font-size: 11px; min-height: 22px; }
 .termclose:hover { background-color: %s; }
 .broadcast { background-color: %s; border: 1px solid %s; border-radius: 11px; padding: 6px 8px; }
 .broadcast entry { font-size: 13px; font-weight: 600; border-color: %s; }
@@ -521,7 +521,7 @@ frame > label { color: %s; font-weight: 600; font-size: 11px; padding: 0 4px; }
 .monhead { font-size: 11px; }
 .monchart { background-color: transparent; }
 treeview.monrow { font-size: 12px; }
-.fkeybtn { padding: 3px 8px; font-size: 11px; border-radius: 8px; }
+.fkeybtn { padding: 3px 8px; font-size: 11px; border-radius: 8px; min-height: 24px; }
 `, p.Border, p.Ok)
 
         // v1.26.0 (доработка Б2.1/Б1.4/Б3): мини-кнопки при наведении,
@@ -535,12 +535,15 @@ treeview.monrow { font-size: 12px; }
 
         // ---- buttons ----
         // v1.19.0: единое скругление 8px; иерархия Primary/Secondary/Ghost.
-        // v1.23.0 (замечание дизайна «плоский интерфейс: панели, поля и кнопки
-        // не отличаются»): кнопки получили лёгкий вертикальный градиент
-        // (объём), поля остались плоскими с явной рамкой — теперь кнопка
-        // и поле ввода различаются с первого взгляда.
+        // v1.23.0: кнопки получили лёгкий вертикальный градиент (объём).
+        // v1.27.0 (пункт 2 remote.txt — «кнопки разные и огромные, нет общей
+        // типологии»): единый ТИПОРАЗМЕР для всех кнопок приложения —
+        // высота 28px (min-height 26 + рамка), шрифт 12px/500, отступ 0 12px;
+        // варианты отличаются ТОЛЬКО цветом (suggested/danger/flat), а не
+        // размером. У маленьких вариантов (шапка, заголовки таблиц,
+        // мини-кнопки строк) своя min-height явно ниже базовой.
         w(`
-button { background-image: linear-gradient(to bottom, %s, %s); background-color: %s; color: %s; border-radius: 8px; padding: 6px 10px; border: 1px solid %s; text-shadow: none; box-shadow: none; min-height: 18px; font-weight: 600; transition: all 120ms ease; }
+button { background-image: linear-gradient(to bottom, %s, %s); background-color: %s; color: %s; border-radius: 8px; padding: 0 12px; border: 1px solid %s; text-shadow: none; box-shadow: none; min-height: 26px; font-size: 12px; font-weight: 500; transition: all 120ms ease; }
 button:hover { background-image: linear-gradient(to bottom, %s, %s); border-color: %s; }
 button:active { background-image: none; background-color: %s; }
 button:disabled { background-image: none; background-color: %s; color: %s; border-color: %s; opacity: 1; }
@@ -555,6 +558,8 @@ button.destructive:hover { background-image: none; background-color: %s; color: 
 button.flat { background-image: none; background-color: transparent; border-color: transparent; color: %s; }
 button.flat:hover { background-image: none; background-color: %s; }
 button.flat:disabled { background-image: none; background-color: transparent; }
+/* v1.27.0: компактный вариант для плотных строк и карточек */
+button.btn-sm { min-height: 21px; padding: 0 9px; font-size: 11px; border-radius: 7px; }
 `, panel, panelAlt, panelAlt, p.Text, p.Border,
                 p.Panel, p.Hover, a(p.Accent, 0.45),
                 a(p.Accent, 0.20),
@@ -573,7 +578,7 @@ button.flat:disabled { background-image: none; background-color: transparent; }
         // v1.23.0: секции панели «Действия» (.actsec), заметные «глаза»
         // паролей (.eyebtn), индикатор несохранённых доступов (.dirtyhint).
         w(`
-.actbtn { padding: 5px 12px; min-height: 26px; }
+.actbtn { padding: 0 12px; min-height: 26px; }
 .actbtn image { margin-top: 1px; }
 .actsec { color: %s; font-size: 10px; font-weight: 700; letter-spacing: 1.1px; padding: 7px 2px 2px 2px; }
 .eyebtn { background-image: none; background-color: %s; border: 1px solid %s; color: %s; padding: 2px 7px; min-height: 22px; }
@@ -617,7 +622,7 @@ searchbar entry { background-color: %s; }
 
         // ---- combobox / menu / popover ----
         w(`
-combobox button { background-image: none; background-color: %s; color: %s; border-radius: 9px; border: 1px solid %s; padding: 4px 8px; font-size: 13px; }
+combobox button { background-image: none; background-color: %s; color: %s; border-radius: 9px; border: 1px solid %s; padding: 4px 8px; font-size: 12px; }
 combobox button:hover { background-color: %s; }
 combobox arrow { color: %s; min-width: 14px; }
 menu { background-color: %s; border-radius: 11px; border: 1px solid %s; padding: 4px; }
@@ -643,7 +648,7 @@ popover list { background-color: transparent; }
         w(`
 treeview { background-image: none; background-color: transparent; color: %s; font-size: 13px; }
 treeview:selected { background-color: %s; color: %s; }
-treeview header button { background-image: none; background-color: transparent; color: %s; border: none; border-bottom: 1px solid %s; border-radius: 0; font-size: 11px; font-weight: 700; padding: 3px 4px; }
+treeview header button { background-image: none; background-color: transparent; color: %s; border: none; border-bottom: 1px solid %s; border-radius: 0; font-size: 11px; font-weight: 700; padding: 3px 4px; min-height: 20px; }
 .rpdetail, .rpdetail text { background-color: %s; }
 `, p.Text, selBg, selTx, p.Dim, p.Border, panel)
 
@@ -662,16 +667,21 @@ progressbar text { color: %s; font-size: 10px; }
         w(`
 checkbutton { color: %s; padding: 2px 0; }
 checkbutton label { font-size: 12px; }
-switch { background-image: none; background-color: %s; border-radius: 14px; border: 1px solid %s; }
-switch slider { background-color: %s; border-radius: 13px; }
+switch { background-image: none; background-color: %s; border-radius: 11px; border: 1px solid %s; min-height: 20px; }
+switch slider { background-color: %s; border-radius: 10px; min-width: 36px; min-height: 18px; }
 switch:checked { background-color: %s; border-color: transparent; }
 switch:checked slider { background-color: #ffffff; }
+switch image { min-width: 0; min-height: 0; }
 scale trough { background-image: none; background-color: %s; border-radius: 4px; min-height: 5px; border: none; }
 scale highlight { background-image: none; background-color: %s; border-radius: 4px; }
 scale slider { background-color: %s; border-radius: 10px; min-height: 16px; min-width: 16px; border: 1px solid %s; }
 separator { background-color: %s; min-height: 1px; min-width: 1px; }
-scrollbar { background-color: transparent; border: none; }
-scrollbar slider { background-color: %s; border-radius: 8px; min-width: 6px; min-height: 26px; border: none; }
+scrollbar { background-color: transparent; border: none; min-width: 9px; min-height: 9px; }
+scrollbar.vertical { min-width: 9px; }
+scrollbar.horizontal { min-height: 9px; }
+scrollbar slider { background-color: %s; border-radius: 7px; min-width: 5px; min-height: 5px; border: none; }
+scrollbar.vertical slider { min-width: 5px; min-height: 24px; }
+scrollbar.horizontal slider { min-width: 24px; min-height: 5px; }
 scrollbar slider:hover { background-color: %s; }
 tooltip { background-color: %s; color: %s; border-radius: 9px; border: 1px solid %s; }
 tooltip label { font-size: 11px; }
@@ -723,7 +733,7 @@ notebook > stack { background-color: transparent; }
                 a(p.Info, 0.15), p.Info)
 
         w(`
-.ra-search { background-image: none; background-color: %s; border: 1px solid %s; border-radius: 9px; padding: 4px 10px; }
+.ra-search { background-image: none; background-color: %s; border: 1px solid %s; border-radius: 9px; padding: 4px 10px; min-height: 24px; }
 .ra-search:hover { border-color: %s; background-color: %s; }
 .ra-search label { color: %s; font-size: 12.5px; }
 .ra-kbd { background-color: %s; color: %s; border: 1px solid %s; border-radius: 5px; padding: 0 6px; font-size: 10px; font-weight: 600; }
@@ -736,17 +746,30 @@ notebook > stack { background-color: transparent; }
 
         w(`
 .rapalette { background-color: %s; border: 1px solid %s; border-radius: 14px; padding: 10px; }
+.paldim { background-color: rgba(0, 0, 0, 0.45); }
 .rapalette entry { font-size: 15px; padding: 9px 12px; margin-bottom: 8px; }
+/* v1.27.0: оверлейная палитра — список результатов наследует светлую
+   системную тему (белый GtkList). Явно красим список и строки в панель */
+.rapalette list { background-color: transparent; color: %s; }
+.rapalette list row { background-color: transparent; }
+.rapalette list row:hover { background-color: %s; }
+.rapalette scrollbar { background-color: transparent; }
+.rapalette scrollbar slider { background-color: %s; }
 .palrow { padding: 8px 10px; border-radius: 8px; }
 .palrow label { font-size: 13.5px; color: %s; }
 .palrow-selected { background-color: %s; }
 .palrow-selected label { color: %s; }
 .palkind { color: %s; font-size: 11px; }
-`, panel, p.Border, p.Text, a(p.Accent, 0.18), p.OnAccent, p.Dim)
+`, panel, p.Border, p.Text, a(p.Text, 0.08), a(p.Text, 0.14),
+                p.Text, a(p.Accent, 0.18), p.OnAccent, p.Dim)
 
         w(`
 .dashnum { font-size: 30px; font-weight: 700; letter-spacing: -1px; color: %s; padding: 8px 0 2px 0; }
 .dashicon { background-color: %s; border-radius: 10px; padding: 7px; }
+/* v1.27.0 (пункт 5 remote.txt — «плагины огромные и ползунок»): компактные
+   карточки плагинов — меньше внутренние поля, значок и выключатель */
+.plugcard { padding: 10px; }
+.plugcard .dashicon { padding: 5px; border-radius: 8px; }
 .selbar { background-color: %s; border: 1px solid %s; border-radius: 8px; padding: 6px 12px; margin-top: 8px; }
 .selbar label { font-weight: 700; }
 .hchead { background-color: %s; border-radius: 12px; border: 1px solid %s; padding: 12px 14px; }

@@ -452,7 +452,9 @@ func newHostsUI() *HostsUI {
                 case gdk.KEY_Delete:
                         u.deleteSelected()
                         return true
-                case gdk.KEY_A, gdk.KEY_a:
+                case gdk.KEY_A, gdk.KEY_a, gdk.KEY_Cyrillic_ef:
+                        // v1.27.0: Ctrl+A «выбрать все» — и в русской раскладке,
+                        // где клавиша A даёт кириллическое «ф» (KEY_Cyrillic_ef)
                         if ke.State()&gdk.CONTROL_MASK != 0 {
                                 if sel, err := u.hostTree.GetSelection(); err == nil {
                                         sel.SelectAll()
