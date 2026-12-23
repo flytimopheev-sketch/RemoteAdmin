@@ -14,11 +14,13 @@ import (
 // ChainsUI — ordered execution of templates with success/failure policies
 // and rollback commands.
 type ChainsUI struct {
-	widget  gtk.IWidget
-	tree    *gtk.TreeView
-	st      *gtk.ListStore
-	detail  *gtk.Label
-	running bool
+	widget     gtk.IWidget
+	tree       *gtk.TreeView
+	st         *gtk.ListStore
+	detail     *gtk.Label
+	running    bool
+	leftScroll *gtk.ScrolledWindow // v1.26.0: прячется при пустом списке
+	emptyBox   *gtk.Box            // v1.26.0: пустое состояние (доработка Б1.5)
 }
 
 const (
@@ -78,6 +80,32 @@ func newChainsUI() *ChainsUI {
 	sc := scrolled(u.tree, 0)
 	sc.SetVExpand(true)
 	leftBox.PackStart(sc, true, true, 0)
+	u.leftScroll = sc
+
+	// v1.26.0 (доработка Б1.5): пустое состояние вместо белого листа —
+	// иконка, заголовок и кнопка «Новый сценарий» по центру
+	u.emptyBox = boxNew(gtk.ORIENTATION_VERTICAL, 8)
+	u.emptyBox.SetHAlign(gtk.ALIGN_CENTER)
+	u.emptyBox.SetHExpand(true)
+	u.emptyBox.SetVAlign(gtk.ALIGN_CENTER)
+	{
+		img, _ := gtk.ImageNew()
+		setIcon(img, "doc", currentPalette().Dim, 44)
+		u.emptyBox.PackStart(img, false, false, 0)
+		t := labelNew("")
+		t.SetMarkup("<b>Нет сценариев</b>")
+		t.SetXAlign(0.5)
+		u.emptyBox.PackStart(t, false, false, 0)
+		h := labelNew("Сценарий = последовательность шаблонов\nс политиками успеха/ошибки и откатом.")
+		addClass(h, "dim")
+		h.SetXAlign(0.5)
+		h.SetJustify(gtk.JUSTIFY_CENTER)
+		u.emptyBox.PackStart(h, false, false, 0)
+		b := NewPrimaryButton("Новый сценарий", "play")
+		b.Connect("clicked", func() { u.editChain(nil) })
+		u.emptyBox.PackStart(b, false, false, 2)
+	}
+	leftBox.PackStart(u.emptyBox, false, false, 8)
 
 	rightCard, rightBox := cardBox("Состав сценария")
 	u.detail = labelNew("Сценарий = последовательность шаблонов с политиками\nуспеха/ошибки и откатом (rollback).\nПишется последний запуск — видно, чем закончилось.")
@@ -105,6 +133,16 @@ func newChainsUI() *ChainsUI {
 func (u *ChainsUI) refresh() {
 	if u.st == nil {
 		return
+	}
+	// v1.26.0 (доработка Б1.5): пустой список — показать пустое состояние
+	if u.leftScroll != nil && u.emptyBox != nil {
+		if len(store.State.Chains) == 0 {
+			u.leftScroll.Hide()
+			u.emptyBox.ShowAll()
+		} else {
+			u.emptyBox.Hide()
+			u.leftScroll.ShowAll()
+		}
 	}
 	u.st.Clear()
 	for _, c := range store.State.Chains {

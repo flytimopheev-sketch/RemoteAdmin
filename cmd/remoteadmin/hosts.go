@@ -781,7 +781,7 @@ func newHostsUI() *HostsUI {
         cmdRow.PackStart(cmdE, true, true, 0)
         cmdRow.PackStart(histBtn, false, false, 0)
         cmdRow.PackStart(snipBtn, false, false, 0)
-        rightBox.PackStart(cmdRow, false, false, 0)
+        // v1.26.0 (доработка Б1.4): cmdRow уходит в общий нижний тулбар
         hist := newHistory()
         hist.load(store.State.QuickCmdHist)
         cmdE.Connect("key-press-event", func(_ *gtk.Entry, ev *gdk.Event) bool {
@@ -823,9 +823,6 @@ func newHostsUI() *HostsUI {
                 showQuickSnippetsDialog(cmdE)
         })
 
-        sep2, _ := gtk.SeparatorNew(gtk.ORIENTATION_HORIZONTAL)
-        rightBox.PackStart(sep2, false, false, 2)
-
         btnImp := buttonNew("Импорт файла")
         btnImp.SetTooltipText("Импорт хостов из файла: Ansible inventory (INI/YAML) или простой список по одному в строке")
         btnImp.Connect("clicked", func() { importAnsibleDialog() })
@@ -848,7 +845,13 @@ func newHostsUI() *HostsUI {
         impGrid.Attach(btnPaste, 0, 1, 1, 1)
         impGrid.Attach(btnExp, 1, 1, 1, 1)
         impGrid.SetHAlign(gtk.ALIGN_FILL)
-        rightBox.PackStart(impGrid, false, false, 0)
+        // v1.26.0 (доработка Б1.4): «Быстрая команда», история/сниппеты и
+        // импорт/экспорт собраны в единый нижний тулбар с подложкой
+        raToolbar := boxNew(gtk.ORIENTATION_VERTICAL, 6)
+        addClass(raToolbar, "ra-toolbar")
+        raToolbar.PackStart(cmdRow, false, false, 0)
+        raToolbar.PackStart(impGrid, false, false, 0)
+        rightBox.PackStart(raToolbar, false, false, 0)
 
         // панели регулируются мышью: границы можно тянуть влево-вправо,
         // положение запоминается между сеансами
@@ -937,8 +940,10 @@ func makeHostTree(onToggle func(path string)) (*gtk.TreeView, *gtk.ListStore) {
         if err != nil {
                 return nil, nil
         }
+        // v1.26.0: +3 булевых колонки видимости hover-иконок (hosts_hover.go)
         st, err := gtk.ListStoreNew(glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_STRING,
-                glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_BOOLEAN, glib.TYPE_STRING)
+                glib.TYPE_STRING, glib.TYPE_STRING, glib.TYPE_BOOLEAN, glib.TYPE_STRING,
+                glib.TYPE_BOOLEAN, glib.TYPE_BOOLEAN, glib.TYPE_BOOLEAN)
         if err != nil {
                 return nil, nil
         }
@@ -992,6 +997,9 @@ func makeHostTree(onToggle func(path string)) (*gtk.TreeView, *gtk.ListStore) {
                 })
                 tv.InsertColumn(togCol, 0)
         }
+        // v1.26.0 (доработка Б2.1): колонка hover-действий — терминал/SFTP/
+        // карточка под курсором строки
+        setupHostsHover(tv, st)
         return tv, st
 }
 

@@ -115,6 +115,22 @@ func buildPaletteIndex() []paletteCmd {
 					go app.monUI.refreshOnce()
 				}
 			}},
+		// v1.26.0 (доработка Б2.3): «написать reboot и нажать Enter» —
+		// быстрые действия над отмеченными хостами прямо из палитры
+		paletteCmd{kind: "Действие", icon: "restart", title: "Перезагрузить выделенные",
+			sub: "reboot для отмеченных хостов (с подтверждением)",
+			run: func() {
+				if app != nil && app.hostsUI != nil {
+					app.hostsUI.powerAction("reboot")
+				}
+			}},
+		paletteCmd{kind: "Действие", icon: "power", title: "Выключить выделенные",
+			sub: "shutdown -h для отмеченных хостов (с подтверждением)",
+			run: func() {
+				if app != nil && app.hostsUI != nil {
+					app.hostsUI.powerAction("poweroff")
+				}
+			}},
 	)
 	return cmds
 }
@@ -389,6 +405,15 @@ func openCommandPalette() {
 			}
 			return true
 		case gdk.KEY_Return, gdk.KEY_ISO_Enter, gdk.KEY_KP_Enter:
+			// v1.26.0 (доработка Б2.3): Ctrl+Enter на хосте — сразу терминал
+			// («набрать имя хоста и сразу открыть по нему терминал»)
+			if sel >= 0 && sel < len(cur) && cur[sel].ip != "" &&
+				ke.State()&uint(gdk.CONTROL_MASK) != 0 && app != nil && app.hostsUI != nil {
+				win.Destroy()
+				app.hostsUI.selectHostsByIP([]string{cur[sel].ip})
+				app.activateNav("multiterm")
+				return true
+			}
 			activate(sel)
 			return true
 		}

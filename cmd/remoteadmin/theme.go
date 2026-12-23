@@ -510,16 +510,28 @@ frame > label { color: %s; font-weight: 600; font-size: 11px; padding: 0 4px; }
                 a(p.Accent, 0.10), a(p.Accent, 0.45), a(p.Accent, 0.55), p.Text)
 
         // ---- мониторинг ----
+        // v1.26.0 (доработка Б1.3): полоска нагрузки — серая дорожка на всю
+        // ширину с мягким скруглением, внутри цветной индикатор; раньше
+        // полоски были плоскими, при 1% виден лишь крошечный зелёный штрих
         w(`
-.monbar trough { min-height: 18px; border-radius: 6px; }
-.monbar progress { min-height: 18px; border-radius: 6px; }
+.monbar trough { min-height: 12px; border-radius: 5px; background-color: %s; border: none; box-shadow: none; }
+.monbar progress { min-height: 12px; border-radius: 5px; background-color: %s; background-image: none; border: none; box-shadow: none; }
 .monbar { font-size: 11px; font-weight: 600; }
 .monbar text { font-size: 10px; }
 .monhead { font-size: 11px; }
 .monchart { background-color: transparent; }
 treeview.monrow { font-size: 12px; }
 .fkeybtn { padding: 3px 8px; font-size: 11px; border-radius: 8px; }
-`)
+`, p.Border, p.Ok)
+
+        // v1.26.0 (доработка Б2.1/Б1.4/Б3): мини-кнопки при наведении,
+        // нижний тулбар панели «Действия», лёгкий бейдж-стиль
+        w(`
+.hoverbar { background-color: %s; border: 1px solid %s; border-radius: 8px; padding: 2px 4px; }
+.hoverbar button { padding: 1px 3px; min-height: 20px; min-width: 24px; border-radius: 6px; }
+.hoverbar button image { -gtk-icon-shadow: none; }
+.ra-toolbar { background-color: %s; border: 1px solid %s; border-radius: 9px; padding: 8px; }
+`, panel, p.Border, a(p.PanelAlt, 0.55), p.Border)
 
         // ---- buttons ----
         // v1.19.0: единое скругление 8px; иерархия Primary/Secondary/Ghost.
@@ -621,12 +633,19 @@ popover list { background-color: transparent; }
         // явный размер строк 13px и заголовков 11px (было 10px); выделенная
         // строка — сплошная акцентная заливка со светлым текстом, а не
         // слабый полупрозрачный оттенок.
+        // v1.26.0 (доработка Б3): выделение строки — в светлой теме мягкий
+        // бледно-голубой фон с тёмно-синим текстом (eff6ff/1e40af), в тёмной
+        // — прежняя сплошная акцентная заливка
+        selBg, selTx := p.Accent, p.OnAccent
+        if _, light := paletteOf(store.State.Settings.Theme); light {
+                selBg, selTx = a(p.Accent, 0.14), p.AccentDim
+        }
         w(`
 treeview { background-image: none; background-color: transparent; color: %s; font-size: 13px; }
 treeview:selected { background-color: %s; color: %s; }
 treeview header button { background-image: none; background-color: transparent; color: %s; border: none; border-bottom: 1px solid %s; border-radius: 0; font-size: 11px; font-weight: 700; padding: 3px 4px; }
 .rpdetail, .rpdetail text { background-color: %s; }
-`, p.Text, p.Accent, p.OnAccent, p.Dim, p.Border, panel)
+`, p.Text, selBg, selTx, p.Dim, p.Border, panel)
 
         // ---- progress / bars ----
         w(`
@@ -690,7 +709,7 @@ notebook > stack { background-color: transparent; }
         // панель выделения (.selbar), шапка карточки компьютера (.hchead) и
         // заголовки страниц (.rapagehead).
         w(`
-.ra-badge { background-color: %s; color: %s; border-radius: 7px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
+.ra-badge { background-color: %s; color: %s; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }
 .ra-badge-green { background-color: %s; color: %s; }
 .ra-badge-red { background-color: %s; color: %s; }
 .ra-badge-yellow { background-color: %s; color: %s; }
@@ -728,7 +747,7 @@ notebook > stack { background-color: transparent; }
         w(`
 .dashnum { font-size: 30px; font-weight: 700; letter-spacing: -1px; color: %s; padding: 8px 0 2px 0; }
 .dashicon { background-color: %s; border-radius: 10px; padding: 7px; }
-.selbar { background-color: %s; border: 1px solid %s; border-radius: 10px; padding: 7px 10px; margin-top: 8px; }
+.selbar { background-color: %s; border: 1px solid %s; border-radius: 8px; padding: 6px 12px; margin-top: 8px; }
 .selbar label { font-weight: 700; }
 .hchead { background-color: %s; border-radius: 12px; border: 1px solid %s; padding: 12px 14px; }
 .hchead label.big { font-size: 19px; font-weight: 700; letter-spacing: -0.4px; }

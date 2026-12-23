@@ -439,7 +439,10 @@ func (u *DashUI) monLastPoints() map[string]monHist {
 // buildMetricsCard — «Нагрузка инфраструктуры»: три кольца CPU/RAM/диск
 // со средними значениями по последним замерам всех хостов.
 func (u *DashUI) buildMetricsCard() gtk.IWidget {
-	card, body := u.widgetCard("Нагрузка инфраструктуры", "", nil)
+	// v1.26.0 (доработка Б1.2): заголовок слева + ссылка «В мониторинг →»
+	card, body := u.widgetCard("Нагрузка инфраструктуры", "В мониторинг →", func() {
+		app.activateNav("monitor")
+	})
 	chart, _ := gtk.DrawingAreaNew()
 	chart.SetSizeRequest(-1, 150)
 	addClass(chart, "monchart")
@@ -488,7 +491,10 @@ func (u *DashUI) drawMetrics(ctx *cairo.Context, da *gtk.DrawingArea) {
 	}
 	cpu, ram, disk = cpu/float64(n), ram/float64(n), disk/float64(n)
 
-	radius := h/2 - 26
+	radius := h/2 - 20
+	if radius > 56 {
+		radius = 56
+	}
 	if radius < 16 {
 		return
 	}
@@ -502,15 +508,112 @@ func (u *DashUI) drawMetrics(ctx *cairo.Context, da *gtk.DrawingArea) {
 		{p.Info, ram, "RAM"},
 		{p.Warn, disk, "Диск"},
 	}
+	// v1.26.0 (доработка Б1.2): кольца компактно слева, справа — мини-список
+	// «Топ-3 хоста по нагрузке» (на широких экранах заполняет пустоту)
+	tops := u.topLoadedHosts(3)
+	spacing := 2 * (radius + 16)
 	cairoSource(ctx, p.Dim)
 	ctx.SetFontSize(10)
 	for i, rg := range rings {
-		cx := w * float64(i+1) / 4.0
+		cx := radius + 22 + float64(i)*spacing
 		drawRingGauge(ctx, cx, cy, radius, rg.val/100, rg.col, fmt.Sprintf("%.0f%%", rg.val))
 		cairoSource(ctx, p.Dim)
 		ctx.SetFontSize(10)
 		cairoShowCentered(ctx, rg.txt, cx, cy+radius+13)
 	}
+	tx := spacing*3 + 36
+	if tx+230 <= w && len(tops) > 0 {
+		cairoSource(ctx, p.Dim)
+		ctx.SetFontSize(10)
+		ctx.MoveTo(tx, cy-radius+6)
+		ctx.ShowText("Топ-3 хоста по нагрузке:")
+		yy := cy - radius + 24
+		for _, t := range tops {
+			col := p.Ok
+			if t.load >= 90 {
+				col = p.Danger
+			} else if t.load >= 70 {
+				col = p.Warn
+			}
+			ctx.SetSourceRGBA(hexToRGBA(col))
+			ctx.Arc(tx+4, yy-3, 3, 0, 2*3.14159)
+			ctx.Fill()
+			cairoSource(ctx, p.Text)
+			ctx.SetFontSize(10)
+			ctx.MoveTo(tx+12, yy)
+			ctx.ShowText(t.label)
+			cairoSource(ctx, p.Dim)
+			ctx.SetFontSize(10)
+			ctx.ShowText(fmt.Sprintf(" — %s %.0f%%", t.kind, t.load))
+			yy += 17
+		}
+	}
+}
+
+// topLoadedHosts — n самых нагруженных хостов по последней точке
+// мониторинга (максимум из CPU/RAM/диска).
+func (u *DashUI) topLoadedHosts(n int) []struct {
+	label string
+	kind  string
+	load  float64
+} {
+	if app == nil || app.monUI == nil {
+		return nil
+	}
+	type th struct {
+		ip              string
+		cpu, ram, disk  float64
+	}
+	var list []th
+	app.monUI.mu.Lock()
+	for ip, hist := range app.monUI.hist {
+		if len(hist) == 0 {
+			continue
+		}
+		last := hist[len(hist)-1]
+		list = append(list, th{ip, last.cpu, last.ram, last.disk})
+	}
+	app.monUI.mu.Unlock()
+	// нагрузка = максимум из трёх метрик
+	sort.SliceStable(list, func(i, j int) bool {
+		mi := func(t th) float64 { return maxF(t.cpu, maxF(t.ram, t.disk)) }
+		return mi(list[i]) > mi(list[j])
+	})
+	if len(list) > n {
+		list = list[:n]
+	}
+	out := make([]struct {
+		label string
+		kind  string
+		load  float64
+	}, 0, len(list))
+	for _, t := range list {
+		label := t.ip
+		if h := store.FindHost(t.ip); h != nil {
+			label = h.DisplayName()
+		}
+		kind, load := "CPU", t.cpu
+		if t.ram > load {
+			kind, load = "RAM", t.ram
+		}
+		if t.disk > load {
+			kind, load = "Диск", t.disk
+		}
+		out = append(out, struct {
+			label string
+			kind  string
+			load  float64
+		}{label, kind, load})
+	}
+	return out
+}
+
+// maxF — максимум двух чисел (локально: пакетный min затеняет builtin).
+func maxF(x, y float64) float64 {
+	if x > y {
+		return x
+	}
+	return y
 }
 
 // buildAttentionCard — «Требуют внимания»: до 6 хостов — недоступные
@@ -581,13 +684,16 @@ func (u *DashUI) buildAttentionCard() gtk.IWidget {
 		}
 		sub += r.ip
 		ip := r.ip
-		body.PackStart(dashItemRow(iconKind, iconCol, name, sub, r.reason, badgeCls, func() {
+		row := dashItemRow(iconKind, iconCol, name, sub, r.reason, badgeCls, func() {
 			// открытие карточки компьютера (showFor добавляется агентом host_card.go)
 			if app.cardUI != nil {
 				app.cardUI.showFor(ip)
 			}
 			app.activateNav("hostcard")
-		}), false, false, 0)
+		})
+		// v1.26.0 (доработка Б2.1): при наведении на строку — мини-кнопки
+		// терминал / SFTP / карточка
+		body.PackStart(hoverQuickRow(row, ip), false, false, 0)
 		shown++
 	}
 	if shown == 0 {
@@ -945,4 +1051,54 @@ func (u *DashUI) widgetsDialog() {
 		_ = store.Save()
 		u.rebuild()
 	}
+}
+
+// hoverQuickRow — обёртка строки списка с мини-кнопками при наведении:
+// терминал (>_), SFTP (папка), карточка компьютера (i). Кнопки собраны в
+// правом верхнем углу строки (GtkOverlay) и показываются только пока
+// курсор на строке (Блок 2 п.1 доработки).
+func hoverQuickRow(inner gtk.IWidget, ip string) gtk.IWidget {
+	ov, err := gtk.OverlayNew()
+	if err != nil || ov == nil {
+		return inner
+	}
+	ov.Add(inner)
+	bar, _ := gtk.BoxNew(gtk.ORIENTATION_HORIZONTAL, 4)
+	addClass(bar, "hoverbar")
+	mkBtn := func(kind, tip string, fn func()) gtk.IWidget {
+		b, _ := gtk.ButtonNew()
+		b.SetTooltipText(tip)
+		img, _ := gtk.ImageNew()
+		setIcon(img, kind, currentPalette().Accent, 14)
+		b.Add(img)
+		addClass(b, "flat")
+		b.Connect("clicked", fn)
+		return b
+	}
+	bar.PackStart(mkBtn("terminal", "Терминал", func() {
+		app.hostsUI.selectHostsByIP([]string{ip})
+		app.activateNav("multiterm")
+	}), false, false, 0)
+	bar.PackStart(mkBtn("folder", "SFTP", func() {
+		app.hostsUI.selectHostsByIP([]string{ip})
+		app.activateNav("sftp")
+	}), false, false, 0)
+	bar.PackStart(mkBtn("info", "Карточка компьютера", func() {
+		app.hostsUI.selectHostsByIP([]string{ip})
+		if app.cardUI != nil {
+			app.cardUI.showFor(ip)
+		}
+		app.activateNav("hostcard")
+	}), false, false, 0)
+	bar.SetHAlign(gtk.ALIGN_END)
+	bar.SetVAlign(gtk.ALIGN_START)
+	bar.SetMarginTop(2)
+	bar.SetMarginEnd(4)
+	bar.SetNoShowAll(true)
+	ov.AddOverlay(bar)
+	ev, _ := gtk.EventBoxNew()
+	ev.Add(ov)
+	ev.Connect("enter-notify-event", func() bool { bar.ShowAll(); return false })
+	ev.Connect("leave-notify-event", func() bool { bar.Hide(); return false })
+	return ev
 }

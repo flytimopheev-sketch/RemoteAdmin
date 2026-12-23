@@ -114,7 +114,7 @@ type PlaybookUI struct {
         formTitle   *gtk.Label // v1.22.0: «Новая задача» / «Редактирование шага №N»
         chipsRow    *gtk.Box   // v1.22.0: чипы переменных {{ hostname }} … у редактора команды
 
-        emptyLbl *gtk.Label // пустое состояние списка задач
+        emptyBox *gtk.Box // v1.26.0: пустое состояние списка задач (иконка+кнопка)
 
         // --- v1.9.0: метаданные, цель, динамический запуск, настройки выполнения ---
         metaNameE    *gtk.Entry
@@ -182,14 +182,29 @@ func newPlaybookUI() *PlaybookUI {
         sc.SetVExpand(true)
         leftBox.PackStart(sc, true, true, 0)
 
-        // пустое состояние: вместо пустого прямоугольника — подсказка
-        u.emptyLbl = labelNew("Список задач пуст.\nВыберите тип задачи справа и нажмите «Добавить задачу».\nИли начните с шаблона на вкладке «Шаблоны».")
-        addClass(u.emptyLbl, "raempty")
-        u.emptyLbl.SetJustify(gtk.JUSTIFY_CENTER)
-        // v1.13.2: без переноса метка запрашивала минимальную ширину всей
-        // самой длинной строки (~433 px) и раздувала панель редактора.
-        u.emptyLbl.SetLineWrap(true)
-        leftBox.PackStart(u.emptyLbl, false, false, 8)
+        // v1.26.0 (доработка Б1.5): пустое состояние с иконкой, заголовком
+        // и кнопкой «Добавить первый шаг» по центру
+        u.emptyBox = boxNew(gtk.ORIENTATION_VERTICAL, 8)
+        u.emptyBox.SetHAlign(gtk.ALIGN_CENTER)
+        u.emptyBox.SetHExpand(true)
+        {
+                img, _ := gtk.ImageNew()
+                setIcon(img, "doc", currentPalette().Dim, 44)
+                u.emptyBox.PackStart(img, false, false, 0)
+                t := labelNew("")
+                t.SetMarkup("<b>Нет добавленных задач</b>")
+                t.SetXAlign(0.5)
+                u.emptyBox.PackStart(t, false, false, 0)
+                h := labelNew("Выберите тип задачи справа и нажмите кнопку ниже,\nили начните с шаблона на вкладке «Шаблоны».")
+                addClass(h, "dim")
+                h.SetXAlign(0.5)
+                h.SetJustify(gtk.JUSTIFY_CENTER)
+                u.emptyBox.PackStart(h, false, false, 0)
+                b := NewPrimaryButton("Добавить первый шаг", "play")
+                b.Connect("clicked", func() { u.addOrUpdate(false) })
+                u.emptyBox.PackStart(b, false, false, 2)
+        }
+        leftBox.PackStart(u.emptyBox, false, false, 8)
 
         // ---- drag-and-drop: перетаскивание задач мышью ----
         u.setupDnD()
@@ -994,8 +1009,8 @@ func (u *PlaybookUI) refresh() {
                 _ = u.st.Set(iter, []int{pbColNum, pbColDesc, pbColFull},
                         []interface{}{fmt.Sprintf("%d", i+1), markup, t.DescribeFull() + "\n\n" + taskTip(t)})
         }
-        if u.emptyLbl != nil {
-                u.emptyLbl.SetVisible(len(store.State.Playbook) == 0)
+        if u.emptyBox != nil {
+                u.emptyBox.SetVisible(len(store.State.Playbook) == 0)
         }
         u.updateHostBtn()
 }

@@ -18,7 +18,8 @@ import (
         "fmt"
         "io"
         "net/http"
-        "net/url"
+        "net"
+	"net/url"
         "os"
         "os/exec"
         "path/filepath"
@@ -224,8 +225,10 @@ func (u *PanelsUI) refresh() {
                         fb.SetSelectionMode(gtk.SELECTION_NONE)
                         fb.SetColumnSpacing(10)
                         fb.SetRowSpacing(10)
-                        fb.SetMinChildrenPerLine(1)
-                        fb.SetMaxChildrenPerLine(8)
+                        // v1.26.0 (доработка Б2.2): адаптивная сетка —
+                        // FlowBox сам подбирает 3–6 плиток в ряд по ширине
+                        fb.SetMinChildrenPerLine(3)
+                        fb.SetMaxChildrenPerLine(6)
                         fb.SetHExpand(true)
                         list := groups[g]
                         sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
@@ -272,7 +275,14 @@ func (u *PanelsUI) makeTile(p WebPanel) gtk.IWidget {
         ul.AddClass("ramuted")
         urlLbl.SetXAlign(0)
         urlLbl.SetEllipsize(pango.ELLIPSIZE_END)
+
+        // v1.26.0 (доработка Б2.2): точка доступности панели — фоновый
+        // TCP-пинг порта (зелёная — онлайн, красная — сервис недоступен)
+        statLbl := labelNew("")
+        statLbl.SetXAlign(0)
         vb.PackStart(urlLbl, false, false, 0)
+        vb.PackStart(statLbl, false, false, 0)
+        panelStatusProbe(p.URL, statLbl)
 
         meta := p.Type
         if meta == "" {
@@ -851,4 +861,53 @@ func httpProbe(u string, auth bool, user, pass string) (int, time.Duration, erro
         defer resp.Body.Close()
         io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
         return resp.StatusCode, time.Since(start).Round(time.Millisecond), nil
+}
+
+// panelStatusProbe — фоновая проверка TCP-порта веб-панели и обновление
+// точки-статуса на плитке (Блок 2 п.2 доработки). GUI не блокируется.
+func panelStatusProbe(rawURL string, lbl *gtk.Label) {
+	go func() {
+		addr := hostPortOfURL(rawURL)
+		ok := false
+		if addr != "" {
+			c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+			if err == nil {
+				ok = true
+				_ = c.Close()
+			}
+		}
+		glibIdle(func() {
+			if lbl == nil {
+				return
+			}
+			p := currentPalette()
+			if ok {
+				lbl.SetMarkup(fmt.Sprintf(
+					"<span foreground=\"%s\">●</span> <span foreground=\"%s\">онлайн</span>",
+					p.Ok, p.Dim))
+			} else {
+				lbl.SetMarkup(fmt.Sprintf(
+					"<span foreground=\"%s\">●</span> <span foreground=\"%s\">недоступен</span>",
+					p.Danger, p.Dim))
+			}
+		})
+	}()
+}
+
+// hostPortOfURL — «хост:порт» из URL панели (порт по умолчанию из схемы).
+func hostPortOfURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if u.Port() != "" {
+		return u.Host
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return u.Host + ":443"
+	case "http":
+		return u.Host + ":80"
+	}
+	return u.Host + ":8080"
 }

@@ -847,9 +847,26 @@ func (u *MonitorUI) onDraw(_ *gtk.DrawingArea, ctx *cairo.Context) bool {
 	if w < 40 || h < 30 {
 		return false
 	}
-	p := currentPalette()
-	// фон
-	drawRoundedRect(ctx, 0, 0, w, h, 8, a(p.Bg, 0.45))
+	// v1.26.0 (доработка Б1.1): фон графика — базовая палитра БЕЗ
+	// прозрачности (currentPalette подставляет rgba(...), и hexToRGBA
+	// читал из неё чёрный — глухой тёмный блок в светлой теме)
+	bp, isLight := paletteOf(store.State.Settings.Theme)
+	p := currentPalette() // p.Faint и другие «плоские» цвета подписей
+	drawRoundedRect(ctx, 0, 0, w, h, 8, bp.PanelAlt)
+	// тонкая рамка графика
+	rr := 8.0
+	ctx.SetSourceRGBA(hexToRGBA(bp.Border))
+	ctx.SetLineWidth(1)
+	ctx.MoveTo(rr, 0)
+	ctx.LineTo(w-rr, 0)
+	ctx.CurveTo(w-rr/2, 0, w, rr/2, w, rr)
+	ctx.LineTo(w, h-rr)
+	ctx.CurveTo(w, h-rr/2, w-rr/2, h, w-rr, h)
+	ctx.LineTo(rr, h)
+	ctx.CurveTo(rr/2, h, 0, h-rr/2, 0, h-rr)
+	ctx.LineTo(0, rr)
+	ctx.CurveTo(0, rr/2, rr/2, 0, rr, 0)
+	ctx.Stroke()
 
 	ip := u.chartHost()
 	u.mu.Lock()
@@ -863,11 +880,12 @@ func (u *MonitorUI) onDraw(_ *gtk.DrawingArea, ctx *cairo.Context) bool {
 		return false
 	}
 
-	// сетка + подписи Y (0/50/100)
+	// сетка + подписи Y (0/50/100) — тонкие пунктирные линии цвета рамки
 	ctx.SetFontSize(9)
+	ctx.SetDash([]float64{3, 4}, 0)
 	for _, gv := range []float64{0, 25, 50, 75, 100} {
 		y := top + ph*(1-gv/100)
-		ctx.SetSourceRGBA(hexToRGBA(a(p.Text, 0.10)))
+		ctx.SetSourceRGBA(hexToRGBA(bp.Border))
 		ctx.SetLineWidth(1)
 		ctx.MoveTo(left, y)
 		ctx.LineTo(left+pw, y)
@@ -876,6 +894,7 @@ func (u *MonitorUI) onDraw(_ *gtk.DrawingArea, ctx *cairo.Context) bool {
 		ctx.MoveTo(4, y+3)
 		ctx.ShowText(fmt.Sprintf("%d", int(gv)))
 	}
+	ctx.SetDash(nil, 0)
 
 	// окно периода
 	since := time.Now().Add(-u.chartWindow())
@@ -903,17 +922,26 @@ func (u *MonitorUI) onDraw(_ *gtk.DrawingArea, ctx *cairo.Context) bool {
 	ctx.MoveTo(w-right-float64(len(lbl))*5.4, h-6)
 	ctx.ShowText(lbl)
 
+	// v1.26.0 (доработка Б1.1): яркие линии метрик — в светлой теме цвета
+	// из макета (CPU синий, RAM фиолетовый, Диск янтарный), в тёмной —
+	// адаптированные
+	cpuCol := bp.Accent
+	ramCol := "#a78bfa"
+	diskCol := bp.Warn
+	if isLight {
+		cpuCol, ramCol, diskCol = "#3b82f6", "#8b5cf6", "#f59e0b"
+	}
 	series := []struct {
-		col string
-		get func(monHist) float64
+		col     string
+		get     func(monHist) float64
+		gradFed bool // под первой (CPU) — полупрозрачный градиент в ноль
 	}{
-		{p.Accent, func(s monHist) float64 { return s.cpu }},
-		{p.Info, func(s monHist) float64 { return s.ram }},
-		{p.Warn, func(s monHist) float64 { return s.disk }},
+		{cpuCol, func(s monHist) float64 { return s.cpu }, true},
+		{ramCol, func(s monHist) float64 { return s.ram }, false},
+		{diskCol, func(s monHist) float64 { return s.disk }, false},
 	}
 	for _, s := range series {
-		col := s.col
-		ctx.SetSourceRGBA(hexToRGBA(col))
+		ctx.SetSourceRGBA(hexToRGBA(s.col))
 		ctx.SetLineWidth(1.8)
 		first := true
 		var lx, ly float64
@@ -933,6 +961,39 @@ func (u *MonitorUI) onDraw(_ *gtk.DrawingArea, ctx *cairo.Context) bool {
 			lx, ly = x, y
 		}
 		ctx.Stroke()
+		// градиент-заливка под линией CPU (alpha 0.15 → 0.0)
+		if s.gradFed && !first {
+			grad, gerr := cairo.NewPatternLinear(left, top, left, top+ph)
+			if gerr == nil && grad != nil {
+				r, g, b, _ := hexRGBParts(s.col)
+				grad.AddColorStopRGBA(0, r, g, b, 0.15)
+				grad.AddColorStopRGBA(1, r, g, b, 0.0)
+				ctx.SetSource(grad)
+				ctx.MoveTo(left, ly) // начало повторной линии под заливку
+				_ = lx
+				frst := true
+				var lastX float64
+				for _, pt := range pts {
+					frac := 0.0
+					if dt := t1.Sub(t0).Seconds(); dt > 0 {
+						frac = pt.t.Sub(t0).Seconds() / dt
+					}
+					x := left + pw*frac
+					y := top + ph*(1-clamp01(s.get(pt)/100))
+					if frst {
+						ctx.MoveTo(x, y)
+						frst = false
+					} else {
+						ctx.LineTo(x, y)
+					}
+					lastX = x
+				}
+				ctx.LineTo(lastX, top+ph)
+				ctx.LineTo(left, top+ph)
+				ctx.ClosePath()
+				ctx.Fill()
+			}
+		}
 		// маркер последней точки
 		if !first {
 			ctx.Arc(lx, ly, 2.4, 0, 2*3.14159)
@@ -940,6 +1001,16 @@ func (u *MonitorUI) onDraw(_ *gtk.DrawingArea, ctx *cairo.Context) bool {
 		}
 	}
 	return false
+}
+
+// hexRGBParts — доли r/g/b (0..1) из hex-строки (для Cairo-градиентов).
+func hexRGBParts(hex string) (float64, float64, float64, error) {
+	var r, g, b int
+	_, err := fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return float64(r)/255, float64(g)/255, float64(b)/255, nil
 }
 
 // exportCSV — выгрузка инвентаризации в CSV (v1.17.0, GLPI-стиль).
