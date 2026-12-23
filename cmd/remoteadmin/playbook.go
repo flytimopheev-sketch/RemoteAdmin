@@ -180,7 +180,11 @@ func newPlaybookUI() *PlaybookUI {
         sc.SetPolicy(gtk.POLICY_AUTOMATIC, gtk.POLICY_AUTOMATIC)
         sc.Add(u.tree)
         sc.SetVExpand(true)
-        leftBox.PackStart(sc, true, true, 0)
+        // v1.26.0 (доработка Б1.5): пустое состояние поверх таблицы — иначе
+        // оно уезжает под нижнюю панель и остаётся «белым листом»
+        scOverlay, _ := gtk.OverlayNew()
+        scOverlay.Add(sc)
+        leftBox.PackStart(scOverlay, true, true, 0)
 
         // v1.26.0 (доработка Б1.5): пустое состояние с иконкой, заголовком
         // и кнопкой «Добавить первый шаг» по центру
@@ -204,7 +208,9 @@ func newPlaybookUI() *PlaybookUI {
                 b.Connect("clicked", func() { u.addOrUpdate(false) })
                 u.emptyBox.PackStart(b, false, false, 2)
         }
-        leftBox.PackStart(u.emptyBox, false, false, 8)
+        u.emptyBox.SetHAlign(gtk.ALIGN_CENTER)
+        u.emptyBox.SetVAlign(gtk.ALIGN_CENTER)
+        scOverlay.AddOverlay(u.emptyBox)
 
         // ---- drag-and-drop: перетаскивание задач мышью ----
         u.setupDnD()

@@ -131,11 +131,17 @@ func newMonitorUI() *MonitorUI {
 	// ---- график за период ----
 	card, cbox := cardBox("График за период")
 	legend := boxNew(gtk.ORIENTATION_HORIZONTAL, 10)
-	for _, it := range []struct{ col, txt string }{
-		{"#7c8cff", "CPU"},
-		{"#60a5fa", "RAM"},
-		{"#fbbf24", "Диск"},
-	} {
+	// v1.26.0 (доработка Б1.1): цвета легенды = цветам линий графика
+	bp, isLight := paletteOf(store.State.Settings.Theme)
+	monCols := []struct{ col, txt string }{
+		{bp.Accent, "CPU"}, {"#a78bfa", "RAM"}, {bp.Warn, "Диск"},
+	}
+	if isLight {
+		monCols = []struct{ col, txt string }{
+			{"#3b82f6", "CPU"}, {"#8b5cf6", "RAM"}, {"#f59e0b", "Диск"},
+		}
+	}
+	for _, it := range monCols {
 		mk := labelNew("● " + it.txt)
 		mk.SetMarkup("<span foreground=\"" + it.col + "\">●</span> " + it.txt)
 		legend.PackStart(mk, false, false, 0)
