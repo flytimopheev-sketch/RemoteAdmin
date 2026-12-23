@@ -58,17 +58,24 @@ func auditUser() string {
 	return "неизвестно"
 }
 
-// auditAppend добавляет запись в журнал аудита (O_APPEND — параллельные
-// записи не конфликтуют). Записи только добавляются, не редактируются.
+// auditAppend добавляет запись в журнал (v1.26.0: одновременно в SQLite
+// — таблица audit_events, и в audit.jsonl — зеркало для внешних утилит;
+// чтение идёт из базы, файл остаётся для совместимости). Записи только
+// добавляются, не редактируются.
 func auditAppend(e AuditEntry) {
-	if auditFile == "" {
-		return
-	}
 	if e.Time == "" {
 		e.Time = time.Now().Format("2006-01-02 15:04:05")
 	}
 	if e.User == "" {
 		e.User = auditUser()
+	}
+	if appDB != nil {
+		if err := appDB.AppendAudit(toStorageAudit([]AuditEntry{e})[0]); err != nil {
+			logf("warn", "Аудит: запись в SQLite не удалась (%v)", err)
+		}
+	}
+	if auditFile == "" {
+		return
 	}
 	data, err := json.Marshal(&e)
 	if err != nil {
@@ -88,8 +95,21 @@ func auditAppend(e AuditEntry) {
 	f.Write(append(data, '\n'))
 }
 
-// auditReadAll читает все записи аудита (файл может отсутствовать).
+// auditReadAll читает все записи аудита. v1.26.0: источник — SQLite
+// (таблица audit_events); при недоступной базе — файл audit.jsonl
+// (как в v1.25.0).
 func auditReadAll() []AuditEntry {
+	if appDB != nil {
+		ev, err := appDB.QueryAudit(0)
+		if err == nil {
+			out := make([]AuditEntry, 0, len(ev))
+			for _, e := range ev {
+				out = append(out, fromStorageAudit(e))
+			}
+			return out
+		}
+		logf("warn", "Аудит: чтение из SQLite не удалось (%v) — читаю файл", err)
+	}
 	if auditFile == "" {
 		return nil
 	}
@@ -187,7 +207,12 @@ func newAuditUI() *AuditUI {
 	btnWipe := buttonNew("Очистить")
 	btnWipe.SetTooltipText("Удалить все записи аудита (подтверждается отдельно)")
 	btnWipe.Connect("clicked", func() {
-		if confirmDialog(app.window, "Удалить весь журнал аудита?\nФайл audit.jsonl будет очищен безвозвратно.") {
+		if confirmDialog(app.window, "Удалить весь журнал аудита?\nЗаписи будут удалены из базы и из файла audit.jsonl безвозвратно.") {
+			if appDB != nil {
+				if err := appDB.ClearAudit(); err != nil {
+					logf("warn", "Аудит: очистка базы не удалась (%v)", err)
+				}
+			}
 			auditMu.Lock()
 			_ = os.WriteFile(auditFile, nil, 0600)
 			auditMu.Unlock()

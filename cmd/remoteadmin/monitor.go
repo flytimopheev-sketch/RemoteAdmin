@@ -694,10 +694,14 @@ func parseMemPct(s string) float64 {
 }
 
 func (u *MonitorUI) applyStat(ip string, st hostStat) {
+	// v1.26.0: замер сразу в SQLite (внутри — ограничение частоты:
+	// точка не чаще раза в минуту на хост, глубина 30 дней)
+	now := time.Now()
+	persistMetric(ip, now, st.CPUPct, st.MemPct, st.DiskPct)
 	// история — даже для пустого ответа (ошибку видно разрывом линии)
 	u.mu.Lock()
 	u.hist[ip] = append(u.hist[ip], monHist{
-		t: time.Now(), cpu: st.CPUPct, ram: st.MemPct, disk: st.DiskPct,
+		t: now, cpu: st.CPUPct, ram: st.MemPct, disk: st.DiskPct,
 	})
 	if len(u.hist[ip]) > monHistMax {
 		u.hist[ip] = u.hist[ip][len(u.hist[ip])-monHistMax:]

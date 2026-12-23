@@ -198,6 +198,16 @@ func showCompareDialog() {
 	sc := scrolled(tv, 0)
 	sc.SetVExpand(true)
 	box.PackStart(sc, true, true, 4)
+
+	// v1.26.0 (Этап 6): текстовый diff файла конфигурации между двумя
+	// хостами (по SSH; построчная разметка в gtk.TextView)
+	btnDiff, _ := gtk.ButtonNewWithLabel("Сравнить файл конфигурации…")
+	btnDiff.SetTooltipText("Построчное сравнение одного файла на двух хостах (cat через SSH, цветной diff)")
+	btnDiff.Connect("clicked", func() {
+		d.Destroy()
+		showFileDiffDialog(ips[0], "")
+	})
+	box.PackStart(btnDiff, false, false, 4)
 	box.ShowAll()
 	d.Run()
 }

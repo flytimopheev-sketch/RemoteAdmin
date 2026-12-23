@@ -14,6 +14,9 @@ github.com/gotk3/gotk3/pango
 # github.com/kr/fs v0.1.0
 ## explicit
 github.com/kr/fs
+# github.com/mattn/go-sqlite3 v1.14.24
+## explicit; go 1.19
+github.com/mattn/go-sqlite3
 # github.com/pkg/sftp v1.13.7
 ## explicit; go 1.15
 github.com/pkg/sftp

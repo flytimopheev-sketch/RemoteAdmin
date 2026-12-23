@@ -5,15 +5,18 @@ package main
 // Страница «hostcard» (ui.go: pages.AddNamed(widget, "hostcard")) открывается
 // двойным кликом по хосту в списке (hosts.go, row-activated) через showFor().
 // Данные берутся без SSH: статус/группа/среда/заметки — из state.json,
-// CPU/RAM/Диск — из кэша монитора (monUI.hist, hostMetricPct). Чего нет —
-// честно пишем, что появится после запуска плагина инвентаризации.
+// CPU/RAM/Диск — из кэша монитора (monUI.hist, hostMetricPct), история
+// нагрузки за 24 часа и снимки инвентаризации — из SQLite (v1.26.0,
+// Этапы 6 и 8 ТЗ: сбор — inventory.go, экспорт паспорта — export_inventory.go).
 //
-// Вкладки: Обзор (кольца + «Система»), Оборудование, Программы, История
-// (запуски из store.State.Reports), Заметки (GtkTextView, сохранение).
+// Вкладки: Обзор (кольца + «Система» + спарклайн 24ч), Оборудование,
+// Программы, История (запуски из store.State.Reports), Заметки (GtkTextView).
 
 import (
         "fmt"
+        "os"
         "strings"
+        "time"
 
         "github.com/gotk3/gotk3/cairo"
         "github.com/gotk3/gotk3/glib"
@@ -320,7 +323,40 @@ func (u *HostCardUI) rebuildOverview() {
         }
         sysCard.PackStart(g.w, false, false, 2)
         u.pgOverview.PackStart(sysCard, false, false, 0)
+
+        // v1.26.0 (Этап 8): история нагрузки за 24 часа из SQLite
+        if hc := u.history24Card(); hc != nil {
+                u.pgOverview.PackStart(hc, false, false, 4)
+        }
         u.pgOverview.ShowAll()
+}
+
+// history24Card — спарклайн средней нагрузки CPU за 24 часа из базы метрик
+// (internal/storage, корзины по ~30 мин). Возвращает nil, если данных
+// ещё не накоплено.
+func (u *HostCardUI) history24Card() *gtk.Box {
+        buckets := metricHistoryBuckets(u.cur, time.Now().Add(-24*time.Hour), 48)
+        var pts []float64
+        for _, b := range buckets {
+                if b.N > 0 {
+                        pts = append(pts, b.CPU)
+                }
+        }
+        if len(pts) < 2 {
+                return nil
+        }
+        card := NewCard()
+        card.PackStart(NewCardTitle("Нагрузка CPU за 24 часа"), false, false, 0)
+        da, _ := gtk.DrawingAreaNew()
+        da.SetSizeRequest(-1, 72)
+        da.Connect("draw", func(da *gtk.DrawingArea, ctx *cairo.Context) bool {
+                w := float64(da.GetAllocatedWidth())
+                h := float64(da.GetAllocatedHeight())
+                drawSparkline(ctx, 6, 6, w-12, h-26, pts, "#3478ee")
+                return false
+        })
+        card.PackStart(da, true, true, 4)
+        return card
 }
 
 // drawMetricRing — кольцо-индикатор загрузки (GtkDrawingArea, cairo):
@@ -433,17 +469,72 @@ func (u *HostCardUI) rebuildHw() {
                 l.SetLineWrap(true)
                 card.PackStart(l, false, false, 4)
         }
-        hint := labelNew("Аппаратный снимок появится после запуска плагина инвентаризации на этом хосте.")
-        addClass(hint, "rahint")
-        hint.SetXAlign(0)
-        hint.SetLineWrap(true)
-        card.PackStart(hint, false, false, 4)
+        // v1.26.0 (Этап 6): снимок оборудования из SQLite (inventory.go)
+        if snap, ts, ok := loadInvHardware(u.cur); ok {
+                sc := NewCard()
+                sc.PackStart(NewCardTitle("Снимок оборудования"), false, false, 0)
+                sl := labelNew("Собран: " + ts.Format("2006-01-02 15:04"))
+                addClass(sl, "dim")
+                sl.SetXAlign(0)
+                sc.PackStart(sl, false, false, 2)
+                sg := mkGrid()
+                srow := 0
+                spair := func(caption, value string) {
+                        if strings.TrimSpace(value) == "" {
+                                return
+                        }
+                        cl := labelNew(caption)
+                        addClass(cl, "dim")
+                        cl.SetXAlign(0)
+                        vl := labelNew(value)
+                        vl.SetXAlign(0)
+                        vl.SetLineWrap(true)
+                        sg.attach(cl, 0, srow, 1, 1)
+                        sg.attach(vl, 1, srow, 1, 1)
+                        srow++
+                }
+                spair("Операционная система", snap.OS)
+                spair("Ядро", snap.Kernel)
+                spair("Производитель / модель", strings.TrimSpace(snap.Vendor+" "+snap.Product))
+                spair("CPU", snap.CPUModel)
+                if snap.Cores > 0 {
+                        spair("Ядер", fmt.Sprint(snap.Cores))
+                }
+                if snap.RAMMB > 0 {
+                        spair("RAM", fmt.Sprintf("%d МБ (%.1f ГБ)", snap.RAMMB, float64(snap.RAMMB)/1024))
+                }
+                if snap.SwapMB > 0 {
+                        spair("Swap", fmt.Sprintf("%d МБ", snap.SwapMB))
+                }
+                sc.PackStart(sg.w, false, false, 2)
+                if len(snap.Disks) > 0 {
+                        dl := labelNew("Файловые системы (df -h):")
+                        addClass(dl, "dim")
+                        dl.SetXAlign(0)
+                        sc.PackStart(dl, false, false, 4)
+                        for _, dsk := range snap.Disks {
+                                dl2 := labelNew(fmt.Sprintf("%s — %s, занято %s (%s), свободно %s — %s",
+                                        dsk.FS, dsk.Size, dsk.Used, dsk.Use, dsk.Avail, dsk.Mount))
+                                dl2.SetXAlign(0)
+                                sc.PackStart(dl2, false, false, 1)
+                        }
+                }
+                sc.PackStart(u.invButtonsRow(), false, false, 4)
+                u.pgHw.PackStart(sc, false, false, 4)
+        } else {
+                hint := labelNew("Аппаратный снимок ещё не собран. Нажмите «Собрать снимок…» — программа по SSH соберёт данные (ОС, CPU, RAM, диски, DMI) и сохранит их в базу. GUI при этом не блокируется.")
+                addClass(hint, "rahint")
+                hint.SetXAlign(0)
+                hint.SetLineWrap(true)
+                card.PackStart(hint, false, false, 4)
+                card.PackStart(u.invButtonsRow(), false, false, 4)
+        }
         u.pgHw.PackStart(card, false, false, 0)
         u.pgHw.ShowAll()
 }
 
-// rebuildSoft — вкладка «Программы»: пустое состояние до появления снимка
-// установленного ПО (плагин инвентаризации).
+// rebuildSoft — вкладка «Программы»: список установленного ПО из снимка
+// (SQLite); без снимка — пустое состояние с кнопкой сбора.
 func (u *HostCardUI) rebuildSoft() {
         if u.pgSoft == nil {
                 return
@@ -455,17 +546,36 @@ func (u *HostCardUI) rebuildSoft() {
                 return
         }
         card := NewCard()
-        card.PackStart(NewCardTitle("Установленное ПО"), false, false, 0)
-        empty := labelNew("Снимок установленного ПО появится после запуска плагина инвентаризации на этом хосте.")
-        addClass(empty, "raempty")
-        empty.SetXAlign(0)
-        empty.SetLineWrap(true)
-        card.PackStart(empty, false, false, 6)
-        hint := labelNew("Запустить: вкладка «Плагины» → плагин инвентаризации → этот хост.")
-        addClass(hint, "rahint")
-        hint.SetXAlign(0)
-        hint.SetLineWrap(true)
-        card.PackStart(hint, false, false, 2)
+        // v1.26.0 (Этап 6): список ПО из снимка (SQLite, inventory.go)
+        if snap, ts, ok := loadInvSoftware(u.cur); ok && len(snap.Packages) > 0 {
+                card.PackStart(NewCardTitle("Установленное ПО"), false, false, 0)
+                cl := labelNew(fmt.Sprintf("Позиций: %d · снимок от %s",
+                        len(snap.Packages), ts.Format("2006-01-02 15:04")))
+                addClass(cl, "dim")
+                cl.SetXAlign(0)
+                card.PackStart(cl, false, false, 2)
+                tv, _ := gtk.TextViewNew()
+                tv.SetEditable(false)
+                tv.SetMonospace(true)
+                tv.SetWrapMode(gtk.WRAP_NONE)
+                tv.SetLeftMargin(8)
+                swBuf, _ := tv.GetBuffer()
+                swBuf.SetText(formatPackageList(snap.Packages))
+                scroll, _ := gtk.ScrolledWindowNew(nil, nil)
+                scroll.SetPolicy(gtk.POLICY_AUTOMATIC, gtk.POLICY_AUTOMATIC)
+                scroll.SetMinContentHeight(320)
+                scroll.Add(tv)
+                card.PackStart(scroll, true, true, 4)
+                card.PackStart(u.invButtonsRow(), false, false, 4)
+        } else {
+                card.PackStart(NewCardTitle("Установленное ПО"), false, false, 0)
+                empty := labelNew("Снимок установленного ПО ещё не собран. Нажмите «Собрать снимок…» — программа получит список пакетов (rpm -qa или dpkg-query) и сохранит его в базу.")
+                addClass(empty, "raempty")
+                empty.SetXAlign(0)
+                empty.SetLineWrap(true)
+                card.PackStart(empty, false, false, 6)
+                card.PackStart(u.invButtonsRow(), false, false, 4)
+        }
         u.pgSoft.PackStart(card, false, false, 0)
         u.pgSoft.ShowAll()
 }
@@ -549,4 +659,88 @@ func removeBoxChildren(b *gtk.Box) {
                         b.Remove(w)
                 }
         })
+}
+
+// invButtonsRow — кнопки работы со снимками инвентаризации:
+// «Собрать снимок…» (фоновый SSH-сбор, inventory.go) и экспорт паспорта
+// оборудования в CSV/XLSX (export_inventory.go).
+func (u *HostCardUI) invButtonsRow() *gtk.Box {
+        row, _ := gtk.BoxNew(gtk.ORIENTATION_HORIZONTAL, 8)
+        cur := u.cur
+        btnCollect := NewPrimaryButton("Собрать снимок…", "clock")
+        btnCollect.SetTooltipText("По SSH собрать данные железа и списка ПО, сохранить снимок в базу (фоново, GUI не блокируется)")
+        btnCollect.Connect("clicked", func() {
+                runInventoryCollect([]string{cur})
+        })
+        row.PackStart(btnCollect, false, false, 0)
+        btnCSV, _ := gtk.ButtonNewWithLabel("Экспорт CSV")
+        btnCSV.SetTooltipText("Паспорт оборудования в CSV (Excel, разделитель «;», UTF-8 с BOM)")
+        btnCSV.Connect("clicked", func() { u.invExport("csv") })
+        row.PackStart(btnCSV, false, false, 0)
+        btnXLSX, _ := gtk.ButtonNewWithLabel("Экспорт XLSX")
+        btnXLSX.SetTooltipText("Паспорт в XLSX: листы «Оборудование» и «Программы»")
+        btnXLSX.Connect("clicked", func() { u.invExport("xlsx") })
+        row.PackStart(btnXLSX, false, false, 0)
+        return row
+}
+
+// mergedInvSnapshot объединяет последний снимок железа и снимок ПО в один
+// паспорт (для экспорта CSV/XLSX).
+func (u *HostCardUI) mergedInvSnapshot() (*InvSnapshot, bool) {
+        hw, _, ok := loadInvHardware(u.cur)
+        sw, _, okSw := loadInvSoftware(u.cur)
+        if !ok && !okSw {
+                return nil, false
+        }
+        var s InvSnapshot
+        if ok {
+                s = *hw
+        } else {
+                s.Host = u.cur
+        }
+        if okSw {
+                s.Packages = sw.Packages
+                if s.Time == "" {
+                        s.Time = sw.Time
+                }
+        }
+        return &s, true
+}
+
+// invExport сохраняет паспорт оборудования текущего хоста (CSV или XLSX)
+// через диалог сохранения.
+func (u *HostCardUI) invExport(format string) {
+        snap, ok := u.mergedInvSnapshot()
+        if !ok {
+                warnDialog(app.window, "Снимок ещё не собран — сначала нажмите «Собрать снимок…»")
+                return
+        }
+        base := strings.NewReplacer(":", "_", "/", "_", " ", "_").Replace(snap.Host)
+        var p string
+        if format == "csv" {
+                p = fileChooserFiltered(app.window, "Паспорт оборудования — CSV",
+                        gtk.FILE_CHOOSER_ACTION_SAVE, "inventory_"+base+".csv", nil)
+        } else {
+                p = fileChooserFiltered(app.window, "Паспорт оборудования — XLSX",
+                        gtk.FILE_CHOOSER_ACTION_SAVE, "inventory_"+base+".xlsx", nil)
+        }
+        if p == "" {
+                return
+        }
+        var data []byte
+        var err error
+        if format == "csv" {
+                data = invExportCSV(snap)
+        } else {
+                data, err = invExportXLSX(snap)
+                if err != nil {
+                        warnDialog(app.window, "Не удалось собрать XLSX: "+err.Error())
+                        return
+                }
+        }
+        if err := os.WriteFile(p, data, 0600); err != nil {
+                warnDialog(app.window, "Не удалось сохранить: "+err.Error())
+                return
+        }
+        logf("info", "Паспорт оборудования %s сохранён: %s", snap.Host, p)
 }
